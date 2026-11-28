@@ -1,10 +1,12 @@
 # Contrato de API — FinalFinancy
 
-> Estado: **contrato oficial del MVP; implementación pendiente de endpoints**.
-> El proyecto Django, los settings, el modelo `User`, los modelos base y el
-> manejador global de errores ya existen. Ninguno de los endpoints de negocio
-> descritos aquí está implementado todavía: los `urlpatterns` de las apps están
-> vacíos y la autenticación por cookies/CSRF aún no está operativa.
+> Estado: **contrato oficial del MVP; implementación por fases en curso**.
+> La fase 1 implementa login, refresh, logout, CSRF, perfil y gestión de cuenta.
+> El registro completo (`POST /auth/register/`) sigue deshabilitado hasta la
+> fase 2, porque debe crear las categorías predeterminadas en la misma
+> transacción. Los endpoints financieros aún no están implementados. La
+> migración inicial de `users` está generada, pero no se ha aplicado en
+> PostgreSQL.
 > Base URL local: `http://localhost:8000/api/v1`
 > Formato: JSON UTF-8. Autenticación: JWT Bearer para el access token y refresh
 > token en cookie `HttpOnly` (Django REST Framework + SimpleJWT).
@@ -442,6 +444,11 @@ aportes garantiza la forma y añade comodidad:
 
 ### 4.1 POST `/auth/register/`
 
+> **Estado fase 1:** no habilitado. La ruta no se publica todavía porque la
+> creación completa exige el catálogo de categorías predeterminadas de la fase 2
+> dentro de la misma transacción. Existe un serializer de validación reutilizable,
+> pero no un endpoint incompleto. La ruta responderá `404` hasta la fase 2.
+
 | Atributo | Valor |
 | --- | --- |
 | Descripción | Crea una cuenta, registra la aceptación de términos, crea las categorías predeterminadas y devuelve el access token. |
@@ -622,8 +629,10 @@ como mejora futura.
 ```
 
 Reglas: contraseña actual correcta, nueva distinta, mínimo 8 caracteres y
-validadores de Django. **Errores**: `400 reauth_failed` si la contraseña actual
-no coincide; `400 validation_error` si la nueva no cumple las reglas.
+validadores de Django. El cambio invalida los access tokens emitidos antes del
+cambio mediante la verificación de revocación de SimpleJWT. **Errores**:
+`400 reauth_failed` si la contraseña actual no coincide; `400 validation_error`
+si la nueva no cumple las reglas.
 
 ### 5.4 POST `/users/me/deactivate/`
 

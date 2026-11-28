@@ -2,10 +2,14 @@
 
 > Estado: **arquitectura vigente del MVP; implementación por fases en curso**.
 > La base técnica (proyecto Django, settings por entorno, `User`, modelos base y
-> manejador global de errores) está implementada. Las entidades financieras y los
+> manejador global de errores) está implementada. La fase 1 de autenticación
+> (login, refresh rotativo, logout, CSRF, perfil y gestión de cuenta) está
+> implementada en código y cubierta por 20 pruebas HTTP reales; además siguen
+> pasando las 29 pruebas no-DB existentes. Las entidades financieras y los
 > endpoints de negocio todavía no existen. La migración inicial de `users` está
-> generada pero no aplicada. La suite actual tiene 29 pruebas exitosas, todas sin
-> acceso a base de datos.
+> generada pero no aplicada. Las pruebas HTTP se ejecutaron con una base SQLite
+> efímera ante la ausencia de PostgreSQL local; la validación PostgreSQL sigue
+> pendiente y no se declara la fase 1 cerrada.
 > Documentos relacionados: [diseño de base de datos](./database-design.md),
 > [contrato de API](./api-contract.md) y [reglas de negocio](./business-rules.md).
 > Las decisiones de esos documentos son la referencia canónica.
@@ -18,10 +22,10 @@
 | Modelos implementados | `users.User` y los modelos abstractos `UUIDModel`, `TimeStampedModel` y `BaseModel`. No existen modelos financieros concretos. |
 | Migraciones | `users/0001_initial.py` está generada, pero no se aplicó. Las demás carpetas `migrations/` solo contienen `__init__.py`; por tanto, las tablas descritas en el diseño no están creadas por este repositorio. |
 | `full_name` | La restricción `users_user_full_name_valid` está declarada en el modelo `User` y fue incluida en la migración inicial; todavía no está aplicada físicamente en PostgreSQL porque la migración no se ha ejecutado. |
-| Autenticación | SimpleJWT está configurado (rotación, blacklist y duración), pero las vistas de registro/login/refresh/logout, las cookies `HttpOnly` y la aplicación de CSRF están pendientes. |
-| API | `config/urls.py` monta `/api/v1/` y las apps tienen sus módulos `urls.py`, pero todos los `urlpatterns` de negocio están vacíos. No hay endpoints implementados. |
+| Autenticación | Login, refresh rotativo, logout, CSRF explícito, perfil y gestión de cuenta implementados con cookies `HttpOnly` y blacklist. El registro completo sigue deshabilitado hasta la fase 2 por la dependencia de categorías predeterminadas. |
+| API | `config/urls.py` monta `/api/v1/`. La fase 1 publica `/auth/login/`, `/auth/refresh/`, `/auth/logout/`, `/auth/csrf/` y `/users/me/*`; `/auth/register/` y los endpoints financieros no están publicados. |
 | Errores | `apps/common/exception_handler.py` está implementado y normaliza los errores; conserva los códigos de contrato declarados por las excepciones. |
-| Tests | 29 pruebas exitosas: 12 de `User`, 8 del manejador de errores, 3 de modelos base y 6 de configuración. Son `SimpleTestCase`; no prueban reglas financieras ni endpoints. |
+| Tests | 20 pruebas HTTP de autenticación, perfil y cuenta (`APIClient`, `enforce_csrf_checks=True`) ejecutadas con SQLite efímero; 29 pruebas no-DB existentes siguen pasando. La validación de constraints y migraciones en PostgreSQL está pendiente. |
 | Frontend | React 19 + Vite 8 + React Router 7. |
 | Módulos UI | Login, Registro, Dashboard, Movimientos, Presupuestos, Ahorro, Reportes y Ajustes. |
 | Estado del frontend | Contextos en memoria (`MovimientosContext`, `PresupuestosContext`, `AhorroContext`). |
@@ -64,15 +68,17 @@ Hallazgos relevantes para la integración:
   tablas por sí mismos.
 - Manejador global de excepciones con formato uniforme y códigos de contrato.
 - Paginación estándar (`page`/`page_size`, máximo 100) y rutas raíz `/api/v1/`.
+- Autenticación completa por JWT en cookie: emisión, rotación, revocación,
+  logout, CSRF explícito y vistas de autenticación.
+- Endpoints de perfil, cambio de contraseña, desactivación y anonimización.
 - Suite de 29 pruebas no-DB para modelo de usuario, modelos base, configuración
-  y errores.
+  y errores; más 20 pruebas HTTP de autenticación, perfil y cuenta.
 
 **Preparado, pero todavía no implementado**
 
-- Autenticación completa por JWT en cookie: emisión, rotación, revocación,
-  logout, CSRF y vistas de autenticación.
-- Endpoints y serializers de usuarios, categorías, movimientos, presupuestos,
-  metas, aportes, dashboard y reportes.
+- Registro completo con categorías predeterminadas; depende de la fase 2.
+- Endpoints y serializers de categorías, movimientos, presupuestos, metas,
+  aportes, dashboard y reportes.
 - Servicios y selectores de negocio, reglas financieras y pruebas con base de
   datos.
 - Idempotencia transaccional y modelo `IdempotencyRecord`.
@@ -159,13 +165,13 @@ flowchart LR
 | Lenguaje | Python 3.12+ | Instalado y verificado en el entorno local (3.14.3). |
 | Framework | Django 5.2 LTS (`5.2.19`) | Instalado y configurado. |
 | API | Django REST Framework `3.18.3` | Instalado y configurado. |
-| Autenticación | `djangorestframework-simplejwt` `5.5.1` + blacklist | Instalado; settings aplicados; endpoints pendientes. |
+| Autenticación | `djangorestframework-simplejwt` `5.5.1` + blacklist | Instalado; settings y endpoints de fase 1 implementados; validación PostgreSQL pendiente. |
 | Driver PostgreSQL | `psycopg[binary]` `3.3.9` | Instalado. |
 | Base de datos | PostgreSQL 15+; Supabase como destino de despliegue | Configurada por `DATABASE_URL`; migración inicial de `users` generada, sin migraciones ejecutadas desde este repositorio. |
 | CORS | `django-cors-headers` `4.9.0` | Instalado y configurado. |
 | Servidor WSGI | Gunicorn `25.1.0` | Instalado para producción. |
 | OpenAPI | `drf-spectacular` (opcional) | No instalado. |
-| Tests | Runner de Django (`SimpleTestCase`/`TestCase` + `APIClient`) | 29 pruebas no-DB existentes; sin dependencia extra. |
+| Tests | Runner de Django (`SimpleTestCase`/`TestCase` + `APIClient`) | 29 pruebas no-DB + 20 pruebas HTTP de fase 1; PostgreSQL pendiente. |
 | Lint/formato | Ruff (opcional) | No instalado. |
 
 Las dependencias están fijadas en `Backend/requirements.txt`. Las decisiones de
@@ -485,12 +491,14 @@ fila. El flujo de `POST /movements/` es equivalente, con callback
 
 Los valores comunes ya están aplicados en `config/settings/base.py`; `prod.py`
 valida los secretos y orígenes críticos y activa HTTPS/HSTS/cookies seguras. La
-emisión y validación de cookies de autenticación sigue pendiente.
+emisión y validación de cookies de autenticación está implementada en
+`apps/users/tokens.py`; la validación PostgreSQL de la migración sigue pendiente.
 
 ### 8.2 JWT
 
-La configuración siguiente ya está aplicada en `base.py`; las vistas que emiten,
-rotan y revocan tokens todavía no existen.
+La configuración siguiente está aplicada en `base.py`; las vistas de login,
+refresh, logout y CSRF, la cookie `HttpOnly`, la rotación/blacklist y la
+validación CSRF explícita están implementadas en `apps/users/`.
 
 ```python
 SIMPLE_JWT = {
@@ -499,6 +507,7 @@ SIMPLE_JWT = {
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": True,
+    "CHECK_REVOKE_TOKEN": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 ```
@@ -569,8 +578,13 @@ un valor o no cumple el formato; los valores no se registran en logs.
   `UserAttributeSimilarityValidator`).
 - Login con mensaje genérico para no revelar existencia de correos; una cuenta
   inactiva responde como credenciales inválidas.
-- Throttling en `/auth/login/`, `/auth/register/` y `/auth/refresh/`; por
-  ejemplo, 5–10 intentos por minuto por IP/cuenta. Valores a ajustar.
+- Throttling por IP y por cuenta normalizada en `/auth/login/` (10/min por IP y
+  5/min por cuenta), `/auth/refresh/` (30/min), `/auth/logout/` (30/min) y
+  `/auth/csrf/` (60/min); tasas configurables en
+  `REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']`. La clave de cuenta almacena solo un
+  hash SHA-256 del email normalizado.
+- El cambio de contraseña invalida access tokens anteriores mediante
+  `CHECK_REVOKE_TOKEN=True` de SimpleJWT, sin añadir campos a `User`.
 - No registrar tokens, contraseñas, cookies ni payloads sensibles en logs.
 - En producción: HTTPS, HSTS, `DEBUG=False`, `ALLOWED_HOSTS` cerrado, cookies
   `Secure`, `CSRF_TRUSTED_ORIGINS` y CORS con lista explícita.
@@ -690,9 +704,8 @@ defecto de SimpleJWT.
 
 ### 11.1 Estado actual
 
-La suite actual tiene **29 pruebas exitosas**, ejecutadas con
-`SimpleTestCase`; no requieren base de datos y el runner omite la creación de la
-base de test. Cubren:
+La suite base mantiene **29 pruebas exitosas** con `SimpleTestCase`; no requieren
+base de datos y el runner omite la creación de la base de test. Cubren:
 
 - 12 pruebas de `User`: email como login, manager, nombre completo y declaración
   de la constraint;
@@ -702,8 +715,14 @@ base de test. Cubren:
 - 6 pruebas de configuración: usuario, zona horaria, PostgreSQL, DRF, CORS y
   SimpleJWT.
 
-No hay pruebas de endpoints, servicios financieros, migraciones ni constraints
-ejecutadas contra PostgreSQL.
+Además hay **20 pruebas HTTP de fase 1** con `APIClient` y
+`enforce_csrf_checks=True` para login, cookies, refresh/rotación, blacklist,
+reuso del refresh anterior, CSRF, logout, perfil, aislamiento, throttling,
+contraseña, desactivación y anonimización. Se ejecutaron contra una base SQLite
+efímera porque PostgreSQL local no está disponible; ese entorno desactiva
+temporalmente los `CHECK` de SQLite para poder probar los endpoints. La
+validación de migraciones, constraints y transacciones contra PostgreSQL sigue
+pendiente y es requisito para cerrar la fase 1.
 
 ### 11.2 Niveles objetivo
 
@@ -829,7 +848,7 @@ correspondientes.
 | Fase | Entregable | Dependencia y migración | Criterio de aceptación |
 | --- | --- | --- | --- |
 | 0 | Línea base actual: proyecto Django, settings, `User`, modelos base, exception handler y suite no-DB | Ya completada; migración inicial de `users` generada, sin aplicar. | `manage.py check` sin errores; 29 tests exitosos. |
-| 1 | `User` + modelos base + núcleo de autenticación: access token JWT, refresh en cookie `HttpOnly`, logout, rotación/blacklist, CSRF y endpoints de login/refresh/logout/csrf. El registro completo se cierra en la fase 2 junto con el catálogo. | Ninguna dependencia de modelos financieros. Migración inicial de `users`; los modelos abstractos no crean tablas. El registro con categorías depende de `Category` (fase 2). | Gate de autenticación operativo y probado: login, refresh, logout, rotación/blacklist, cookie `HttpOnly`, CSRF y rechazo de accesos no autenticados. Migración de `users` aplicada; sin tablas financieras todavía. |
+| 1 | `User` + modelos base + núcleo de autenticación: access token JWT, refresh en cookie `HttpOnly`, logout, rotación/blacklist, CSRF y endpoints de login/refresh/logout/csrf. El registro completo se cierra en la fase 2 junto con el catálogo. | Ninguna dependencia de modelos financieros. Migración inicial de `users`; los modelos abstractos no crean tablas. El registro con categorías depende de `Category` (fase 2). | API implementada y cubierta por pruebas HTTP con SQLite efímero: login, refresh, logout, rotación/blacklist, cookie `HttpOnly`, CSRF y rechazo de accesos no autenticados. **Pendiente para cerrar:** aplicar la migración de `users` y validar constraints/transacciones en PostgreSQL; sin tablas financieras todavía. |
 | 2 | `Category` + catálogo predeterminado + cierre del registro | **Solo después del gate de la fase 1.** Depende de `User`. Migración de `categories` posterior a `users`. El alta de usuario crea el catálogo en la misma transacción. | Autenticación previamente probada; CRUD de categorías, unicidad, propiedad, `PROTECT` y catálogo inicial probados. |
 | 3 | `SavingsGoal` + CRUD y archivado | **Solo después del gate de la fase 1.** Depende de `User`. Migración de `savings` posterior a `users`. | Autenticación previamente probada; meta con progreso derivado, `status` calculado, archivo lógico y unicidad de metas activas; sin aportes todavía. |
 | 4 | `Movement` + `IdempotencyRecord` + ingresos/gastos | **Solo después del gate de la fase 1.** Depende de `Category`, `SavingsGoal` y `User`. Migraciones de `movements` y `common` después de categorías y metas. | Autenticación previamente probada; `POST /movements/` solo crea `income`/`expense`, usa idempotencia y respeta la restricción de forma. El modelo admite transferencias, pero el endpoint de aportes se habilita en la fase 6. |
@@ -870,11 +889,11 @@ metas, periodos completos, base 50/30/20 sin ingresos ni baja de cuenta.
 
 - Implementar los modelos financieros `Category`, `SavingsGoal`, `Movement`,
   `Budget` e `IdempotencyRecord`.
-- Aplicar la migración inicial de `users` y generar/aplicar las migraciones
-  financieras; la restricción de `full_name` y las demás constraints no están
-  físicamente en PostgreSQL hasta ese paso.
-- Implementar endpoints, serializers, servicios y selectores de negocio.
-- Completar la autenticación por JWT en cookie, CSRF y servicios de cuenta.
+- Aplicar la migración inicial de `users` y validar constraints/transacciones en
+  PostgreSQL; la restricción de `full_name` y las demás constraints no están
+  físicamente validadas hasta ese paso.
+- Implementar endpoints, serializers, servicios y selectores financieros.
+- Completar el registro público con categorías predeterminadas en la fase 2.
 - Implementar las reglas financieras y sus pruebas con base de datos.
 - Implementar dashboard, reportes e idempotencia transaccional.
 - Integrar el frontend y verificar el despliegue de producción.

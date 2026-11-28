@@ -15,8 +15,8 @@
 El repositorio contiene un frontend React/Vite con los módulos Dashboard, Login,
 Registro, Movimientos, Presupuestos, Ahorro y Reportes. El backend Django ya
 existe, con settings separados para desarrollo, pruebas y producción; la
-autenticación JWT está configurada pero sus endpoints y cookies siguen
-pendientes.
+autenticación JWT de la fase 1 está implementada con cookies y CSRF, mientras
+que las entidades financieras siguen pendientes.
 
 Este diseño cubre cinco entidades de negocio y una tabla de infraestructura:
 

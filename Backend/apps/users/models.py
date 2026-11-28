@@ -1,8 +1,9 @@
 """Custom user model.
 
 The schema follows docs/backend/database-design.md §4.1. This model belongs to
-phase 1 (User, base models and initial authentication). No migration is
-generated or applied by the current preparation step.
+phase 1 (User, base models and initial authentication). Its initial migration is
+generated but has not been applied to PostgreSQL; the authentication endpoints
+do not create financial tables or apply migrations.
 """
 
 import uuid

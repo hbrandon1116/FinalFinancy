@@ -179,6 +179,14 @@ REST_FRAMEWORK = {
         "rest_framework.parsers.JSONParser",
     ],
     "DATETIME_FORMAT": "iso-8601",
+    "NUM_PROXIES": 1,
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_login_ip": "10/min",
+        "auth_login_account": "5/min",
+        "auth_refresh": "30/min",
+        "auth_logout": "30/min",
+        "auth_csrf": "60/min",
+    },
 }
 
 ACCESS_TOKEN_MINUTES = env_int("JWT_ACCESS_TOKEN_LIFETIME", 15)
@@ -190,12 +198,13 @@ SIMPLE_JWT = {
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": True,
+    "CHECK_REVOKE_TOKEN": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
     "SIGNING_KEY": os.getenv("JWT_SIGNING_KEY") or SECRET_KEY,
 }
 
-# These values are read by the phase 1 authentication implementation. They are
-# settings only: token cookies and CSRF enforcement are not implemented yet.
+# Phase 1 authentication reads these values when issuing and clearing the
+# refresh token cookie. The cookie is HttpOnly and is never included in JSON.
 REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/api/v1/auth/"
 REFRESH_COOKIE_HTTPONLY = True
@@ -215,6 +224,7 @@ CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
 
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_PATH = "/"
 CSRF_COOKIE_SAMESITE = os.getenv("CSRF_COOKIE_SAMESITE") or "Lax"
 CSRF_COOKIE_SECURE = env_bool("CSRF_COOKIE_SECURE", False)
 SESSION_COOKIE_HTTPONLY = True

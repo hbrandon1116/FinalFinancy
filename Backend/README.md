@@ -1,8 +1,10 @@
 # FinalFinancy — Backend
 
 Backend Django del MVP de FinalFinancy. La base técnica deja el proyecto, la
-configuración de Django REST Framework/SimpleJWT y PostgreSQL preparados, pero
-**no implementa todavía los modelos financieros ni los endpoints de negocio**.
+configuración de Django REST Framework/SimpleJWT y PostgreSQL preparados. La
+fase 1 implementa autenticación, perfil y gestión de cuenta; **los modelos
+financieros y los endpoints de negocio todavía no existen** y el registro
+completo se habilita en la fase 2 con las categorías predeterminadas.
 
 La fuente de verdad de la arquitectura, el contrato y las reglas está en
 [`docs/backend`](../docs/backend):
@@ -119,7 +121,9 @@ El modelo base `users.User` fue definido y se configuró
 `AUTH_USER_MODEL = "users.User"` antes de cualquier migración. La migración
 inicial `apps/users/migrations/0001_initial.py` ya fue generada, pero **no se
 aplicó**: no se crearon tablas de usuarios, categorías, movimientos,
-presupuestos ni metas.
+presupuestos ni metas. Los endpoints de autenticación implementados en fase 1 no
+aplican migraciones por sí mismos; esto debe hacerse explícitamente cuando
+PostgreSQL esté disponible.
 
 Para aplicarla, cuando PostgreSQL esté disponible, ejecuta:
 
@@ -140,9 +144,19 @@ python manage.py runserver 8000
 
 `runserver` comprueba las migraciones y necesita PostgreSQL disponible; si el
 servicio de base de datos está detenido, el arranque no completa. La API se
-expone bajo `http://localhost:8000/api/v1/`. Las rutas están preparadas pero los
-endpoints de negocio todavía no existen. El panel de Django está en
-`http://localhost:8000/admin/`.
+expone bajo `http://localhost:8000/api/v1/`. La fase 1 publica
+`/auth/login/`, `/auth/refresh/`, `/auth/logout/`, `/auth/csrf/` y
+`/users/me/*`; `/auth/register/` y los endpoints financieros todavía no existen.
+El panel de Django está en `http://localhost:8000/admin/`.
+
+Las 20 pruebas HTTP de autenticación requieren una base de datos. En este
+entorno se ejecutaron con una base SQLite efímera porque PostgreSQL local no
+estaba disponible; esa ejecución no sustituye la validación pendiente de la
+migración y las constraints en PostgreSQL. Con PostgreSQL disponible, ejecuta:
+
+```powershell
+python manage.py test --settings=config.settings.test
+```
 
 ## 7. Estructura
 
@@ -179,15 +193,22 @@ Cada app contiene la estructura para sus futuros `models.py`, `serializers.py`,
 ## 8. Seguridad y alcance
 
 - SimpleJWT está instalado y configurado como autenticación predeterminada.
+- La fase 1 implementa login, refresh rotativo en cookie `HttpOnly`, logout con
+  blacklist, CSRF explícito para refresh/logout, perfil y gestión de cuenta.
+- El cambio de contraseña invalida los access tokens emitidos anteriormente.
+- El login limita intentos por IP y por cuenta normalizada; las claves de cuenta
+  almacenan solo un hash SHA-256 del email.
+- El access token no se guarda en el JSON de refresh y el refresh token nunca se
+  devuelve en el cuerpo JSON. Los endpoints usan `IsAuthenticated` cuando
+  corresponde y no exponen datos de otros usuarios.
 - En producción, el arranque falla si faltan o son inseguros
-  `DJANGO_SECRET_KEY`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` o
-  `CSRF_TRUSTED_ORIGINS`. Los orígenes deben ser exactos, sin comodines ni
-  barra final.
-- **La autenticación por cookies HttpOnly + CSRF no está implementada todavía**;
-  solo quedaron sus ajustes preparados. Se implementará en la fase 1.
-- Los endpoints de registro, login, refresh y logout no existen aún.
+  `DJANGO_SECRET_KEY`, `DATABASE_URL`, `DJANGO_ALLOWED_HOSTS`,
+  `CORS_ALLOWED_ORIGINS` o `CSRF_TRUSTED_ORIGINS`; también falla con
+  `REFRESH_COOKIE_SECURE=false`, `ALLOWED_HOSTS` con comodines u orígenes HTTP.
+  Los orígenes deben ser exactos, HTTPS, sin comodines ni barra final.
+- Los endpoints de registro completo siguen pendientes de la fase 2. No hay
+  endpoints financieros, idempotencia ni reglas de negocio implementadas.
 - `.env` está excluido de Git y `.env.example` solo contiene placeholders.
 - Si una credencial se expone en Git, eliminar el archivo no basta: debe
   rotarse y, si corresponde, purgarse del historial.
 - No se modificó el código del frontend; solo se reforzó su `.gitignore`.
-- No se implementaron reglas financieras, idempotencia ni los 34 endpoints.

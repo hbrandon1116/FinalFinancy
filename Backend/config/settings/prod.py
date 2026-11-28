@@ -93,9 +93,13 @@ def _validate_origins(name: str, origins: list[str]) -> None:
                 f"{name} contiene un origen con formato inválido."
             ) from exc
 
+        if parsed.scheme.casefold() != "https":
+            raise ImproperlyConfigured(
+                f"{name} solo admite orígenes HTTPS en producción."
+            )
+
         if (
-            parsed.scheme.casefold() not in {"http", "https"}
-            or not parsed.netloc
+            not parsed.netloc
             or parsed.path
             or parsed.query
             or parsed.fragment
@@ -124,6 +128,11 @@ if not ALLOWED_HOSTS:
         "DJANGO_ALLOWED_HOSTS debe contener al menos un host en producción."
     )
 
+if any("*" in host for host in ALLOWED_HOSTS):
+    raise ImproperlyConfigured(
+        "DJANGO_ALLOWED_HOSTS no admite comodines en producción."
+    )
+
 DEBUG = False
 
 SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", True)
@@ -136,6 +145,15 @@ SECURE_REFERRER_POLICY = "same-origin"
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 REFRESH_COOKIE_SECURE = env_bool("REFRESH_COOKIE_SECURE", True)
+
+if not REFRESH_COOKIE_SECURE:
+    raise ImproperlyConfigured(
+        "REFRESH_COOKIE_SECURE debe ser true en producción."
+    )
+if not REFRESH_COOKIE_HTTPONLY:
+    raise ImproperlyConfigured(
+        "REFRESH_COOKIE_HTTPONLY debe ser true en producción."
+    )
 
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
