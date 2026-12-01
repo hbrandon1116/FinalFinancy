@@ -72,7 +72,7 @@ function BudgetFormInner({ presupuestoAEditar, periodoPorDefecto, onSave, onClos
     setTouched((prev) => ({ ...prev, [campo]: true }))
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setSubmitIntentado(true)
     setErrorServidor(null)
@@ -84,7 +84,7 @@ function BudgetFormInner({ presupuestoAEditar, periodoPorDefecto, onSave, onClos
     const catFinal = categoria === '__otra__' ? categoriaPersonalizada.trim() : categoria.trim()
     const numLimite = Math.abs(Number(limite))
 
-    const resultado = onSave({
+    const resultado = await onSave({
       categoria: catFinal,
       limite: numLimite,
       mes: mes.trim(),
@@ -118,6 +118,7 @@ function BudgetFormInner({ presupuestoAEditar, periodoPorDefecto, onSave, onClos
           id="budget-categoria"
           className={`modal__input modal__select ${mostrarError('categoria') ? 'modal__input--error' : ''}`}
           value={categoria}
+          disabled={esEdicion}
           onChange={(e) => {
             setCategoria(e.target.value)
             setErrorServidor(null)

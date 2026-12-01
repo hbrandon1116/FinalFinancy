@@ -33,3 +33,65 @@ class BaseModel(UUIDModel, TimeStampedModel):
 
     class Meta:
         abstract = True
+
+
+class IdempotencyRecord(UUIDModel):
+    """Completed financial creation, stored to replay retried requests.
+
+    The row is inserted already complete, in the same atomic transaction as the
+    movement it protects (docs/backend/database-design.md §4.6). There is no
+    intermediate "in progress" state.
+    """
+
+    OPERATION_INCOME_EXPENSE = "create_income_expense"
+    OPERATION_SAVINGS_TRANSFER = "create_savings_transfer"
+    OPERATION_CHOICES = [
+        (OPERATION_INCOME_EXPENSE, "Crear ingreso o gasto"),
+        (OPERATION_SAVINGS_TRANSFER, "Crear aporte a ahorro"),
+    ]
+
+    user = models.ForeignKey(
+        "users.User",
+        on_delete=models.PROTECT,
+        related_name="idempotency_records",
+    )
+    idempotency_key = models.UUIDField()
+    operation = models.CharField(max_length=40, choices=OPERATION_CHOICES)
+    request_fingerprint = models.CharField(max_length=64)
+    response_status = models.PositiveSmallIntegerField()
+    response_body = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "common_idempotencyrecord"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "idempotency_key"],
+                name="common_idempotency_user_key_uniq",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("created_at")),
+                name="common_idempotency_expiry_after_creation",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    operation__in=[
+                        "create_income_expense",
+                        "create_savings_transfer",
+                    ]
+                ),
+                name="common_idempotency_operation_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(response_status__gte=200)
+                & models.Q(response_status__lte=299),
+                name="common_idempotency_status_2xx",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["expires_at"], name="common_idem_expires_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.operation}:{self.idempotency_key}"

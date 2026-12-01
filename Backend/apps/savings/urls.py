@@ -1,8 +1,29 @@
-"""Savings routes.
+"""Savings routes (api-contract.md §9)."""
 
-SavingsGoal routes will be implemented in phase 3. The contributions endpoint is
-the only creation channel for savings transfers and will be implemented in phase
-6.
-"""
+from django.urls import path
 
-urlpatterns = []
+from .views import (
+    GoalContributionsView,
+    SavingsGoalDetailView,
+    SavingsGoalListCreateView,
+)
+
+app_name = "savings"
+
+urlpatterns = [
+    path(
+        "savings-goals/",
+        SavingsGoalListCreateView.as_view(),
+        name="goal-list",
+    ),
+    path(
+        "savings-goals/<uuid:pk>/",
+        SavingsGoalDetailView.as_view(),
+        name="goal-detail",
+    ),
+    path(
+        "savings-goals/<uuid:pk>/contributions/",
+        GoalContributionsView.as_view(),
+        name="goal-contributions",
+    ),
+]

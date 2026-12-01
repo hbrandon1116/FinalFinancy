@@ -981,6 +981,12 @@ input {
   color: #9de4f2;
 }
 
+.login-form__alert--error {
+  background-color: rgba(255, 90, 110, 0.15);
+  border: 1px solid rgba(255, 90, 110, 0.4);
+  color: #ff8a98;
+}
+
 .login-form__alert-icon {
   flex-shrink: 0;
   margin-top: 2px;

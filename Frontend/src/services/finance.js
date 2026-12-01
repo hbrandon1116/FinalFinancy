@@ -1,0 +1,50 @@
+/**
+ * services/finance.js
+ *
+ * Funciones de acceso a cada recurso de la API. Devuelven los datos crudos del
+ * contrato; los contextos los adaptan con services/adapters.js.
+ */
+
+import { get, post, patch, remove, postIdempotente, listarTodo } from './api'
+
+export const authApi = {
+  login: (email, password) =>
+    post('/auth/login/', { email, password }, { auth: false }),
+  register: (datos) => post('/auth/register/', datos, { auth: false }),
+  logout: () => post('/auth/logout/', undefined, { auth: false, csrf: true }),
+  me: () => get('/users/me/'),
+}
+
+export const categoriasApi = {
+  listar: () => listarTodo('/categories/'),
+  crear: (datos) => post('/categories/', datos),
+}
+
+export const movimientosApi = {
+  listar: () => listarTodo('/movements/'),
+  crear: (datos) => postIdempotente('/movements/', datos),
+  editar: (id, datos) => patch(`/movements/${id}/`, datos),
+  eliminar: (id) => remove(`/movements/${id}/`),
+}
+
+export const presupuestosApi = {
+  listar: (periodo) => listarTodo('/budgets/', { period: periodo }),
+  crear: (datos) => post('/budgets/', datos),
+  editar: (id, datos) => patch(`/budgets/${id}/`, datos),
+  eliminar: (id) => remove(`/budgets/${id}/`),
+}
+
+export const metasApi = {
+  listar: () => listarTodo('/savings-goals/'),
+  crear: (datos) => post('/savings-goals/', datos),
+  editar: (id, datos) => patch(`/savings-goals/${id}/`, datos),
+  archivar: (id) => remove(`/savings-goals/${id}/`),
+  aportes: (id) => listarTodo(`/savings-goals/${id}/contributions/`),
+  aportar: (id, datos) =>
+    postIdempotente(`/savings-goals/${id}/contributions/`, datos),
+}
+
+export const analiticaApi = {
+  dashboard: (params) => get('/dashboard/summary/', { params }),
+  reportes: (params) => get('/reports/overview/', { params }),
+}

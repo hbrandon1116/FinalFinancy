@@ -48,7 +48,7 @@ function ContributionFormInner({ meta, onSave, onClose }) {
     setTouched((prev) => ({ ...prev, [campo]: true }))
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setSubmitIntentado(true)
     setErrorServidor(null)
@@ -60,7 +60,7 @@ function ContributionFormInner({ meta, onSave, onClose }) {
     const numValor = Math.abs(Number(valor))
     const fechaISO = new Date(`${fecha}T12:00:00`).toISOString()
 
-    const resultado = onSave({
+    const resultado = await onSave({
       valor: numValor,
       fecha: fechaISO,
       descripcion: descripcion.trim(),

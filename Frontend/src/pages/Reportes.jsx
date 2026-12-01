@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 
 import DashboardHeader from '../components/DashboardHeader'
@@ -11,33 +11,39 @@ import Rule503020Card from '../components/reports/Rule503020Card'
 import MovementModal from '../components/MovementModal'
 
 import { useMovimientos } from '../hooks/useMovimientos'
-import { useAhorro } from '../hooks/useAhorro'
+import { analiticaApi } from '../services/finance'
+import { mensajeDeError } from '../services/api'
 import {
-  calcularRangoFechas,
-  filtrarPorRango,
-  agruparPorMes,
-  agruparGastosPorCategoria,
-  calcularEvolucionBalance,
-  analizarRegla503020,
-} from '../utils/reports'
+  gastosPorCategoriaDesdeApi,
+  mensualesDesdeApi,
+  reglaReportesDesdeApi,
+} from '../services/adapters'
 import { formatearFecha, aFechaInput } from '../utils/format'
+
+/** Presets de la barra de filtros -> parámetro `period` de la API. */
+const PRESET_API = {
+  'mes-actual': 'current_month',
+  'mes-anterior': 'previous_month',
+  'ultimos-3-meses': 'last_3_months',
+  'ultimos-6-meses': 'last_6_months',
+  'anio-actual': 'current_year',
+  personalizado: 'custom',
+}
 
 /**
  * Reportes
  *
- * Módulo de inteligencia financiera y visualización analítica de FinalFinancy.
- * Cruza datos en tiempo real de movimientos y metas de ahorro para graficar:
- * - Ingresos vs Gastos mensuales
- * - Gastos por categoría
- * - Evolución acumulada del balance
- * - Análisis y cumplimiento de la regla 50/30/20
+ * Módulo de inteligencia financiera. Todos los totales, agrupaciones y la
+ * regla 50/30/20 se calculan en el backend (GET /reports/overview/), de modo
+ * que coinciden exactamente con el Dashboard.
  */
 function Reportes() {
   const { toggleSidebar } = useOutletContext()
-  const { movimientos, agregarMovimiento } = useMovimientos()
-  const { metas } = useAhorro()
+  const { agregarMovimiento, version } = useMovimientos()
 
   const [modalNuevoMovimiento, setModalNuevoMovimiento] = useState(false)
+  const [reporte, setReporte] = useState(null)
+  const [error, setError] = useState(null)
 
   // Estado de filtros de período
   const [periodoFiltro, setPeriodoFiltro] = useState('mes-actual')
@@ -47,87 +53,53 @@ function Reportes() {
   })
   const [fechaFinCustom, setFechaFinCustom] = useState(() => aFechaInput(new Date()))
 
-  // 1. Calcular el rango activo de fechas
-  const { inicio, fin, etiqueta } = useMemo(() => {
-    return calcularRangoFechas(periodoFiltro, fechaInicioCustom, fechaFinCustom)
-  }, [periodoFiltro, fechaInicioCustom, fechaFinCustom])
+  const rangoCustomValido = fechaInicioCustom && fechaFinCustom && fechaFinCustom >= fechaInicioCustom
 
-  // Etiqueta legible del rango exacto
-  const etiquetaRangoCompleto = useMemo(() => {
-    return `${formatearFecha(inicio)} – ${formatearFecha(fin)}`
-  }, [inicio, fin])
-
-  // 2. Extraer todos los aportes de las metas de ahorro para filtrarlos por fecha
-  const todosLosAportes = useMemo(() => {
-    const list = []
-    metas.forEach((meta) => {
-      if (meta.aportes && meta.aportes.length) {
-        meta.aportes.forEach((ap) => {
-          list.push({ ...ap, metaId: meta.id, metaNombre: meta.nombre })
-        })
-      }
-    })
-    return list
-  }, [metas])
-
-  // 3. Filtrar movimientos y aportes dentro del rango
-  const movimientosPeriodo = useMemo(() => {
-    return filtrarPorRango(movimientos, inicio, fin)
-  }, [movimientos, inicio, fin])
-
-  const aportesPeriodo = useMemo(() => {
-    return filtrarPorRango(todosLosAportes, inicio, fin)
-  }, [todosLosAportes, inicio, fin])
-
-  // 4. Calcular métricas consolidadas del período
-  const { totalIngresos, totalGastos, balancePeriodo, gastosPeriodo } = useMemo(() => {
-    let ingresos = 0
-    let gastos = 0
-    const listaGastos = []
-
-    movimientosPeriodo.forEach((m) => {
-      const valor = Math.abs(Number(m.valor ?? m.monto) || 0)
-      if (m.tipo === 'ingreso') {
-        ingresos += valor
-      } else {
-        gastos += valor
-        listaGastos.push(m)
-      }
-    })
-
-    return {
-      totalIngresos: ingresos,
-      totalGastos: gastos,
-      balancePeriodo: ingresos - gastos,
-      gastosPeriodo: listaGastos,
+  useEffect(() => {
+    if (periodoFiltro === 'personalizado' && !rangoCustomValido) return undefined
+    let activo = true
+    const params = { period: PRESET_API[periodoFiltro] }
+    if (periodoFiltro === 'personalizado') {
+      params.from = fechaInicioCustom
+      params.to = fechaFinCustom
     }
-  }, [movimientosPeriodo])
+    analiticaApi
+      .reportes(params)
+      .then((datos) => {
+        if (!activo) return
+        setReporte(datos)
+        setError(null)
+      })
+      .catch((e) => {
+        if (activo) setError(mensajeDeError(e, 'No se pudo cargar el reporte.'))
+      })
+    return () => {
+      activo = false
+    }
+  }, [periodoFiltro, fechaInicioCustom, fechaFinCustom, rangoCustomValido, version])
 
-  // Total ahorrado en el período (suma de aportes a metas en ese rango)
-  const totalAhorradoPeriodo = useMemo(() => {
-    return aportesPeriodo.reduce((acc, curr) => acc + (Number(curr.valor) || 0), 0)
-  }, [aportesPeriodo])
+  const etiqueta = reporte?.period.label ?? 'Cargando…'
+  const etiquetaRangoCompleto = reporte
+    ? `${formatearFecha(`${reporte.period.from}T00:00:00`)} – ${formatearFecha(`${reporte.period.to}T00:00:00`)}`
+    : ''
 
-  // 5. Agrupaciones para los gráficos
-  // Gráfico 1: Ingresos vs. Gastos mes a mes
-  const datosMensuales = useMemo(() => {
-    return agruparPorMes(movimientosPeriodo, inicio, fin)
-  }, [movimientosPeriodo, inicio, fin])
+  const totalIngresos = Number(reporte?.summary.income_total) || 0
+  const totalGastos = Number(reporte?.summary.expense_total) || 0
+  const balancePeriodo = Number(reporte?.summary.net_balance) || 0
+  const totalAhorradoPeriodo = Number(reporte?.summary.savings_total) || 0
 
-  // Gráfico 2: Gastos por categoría
-  const { categorias: gastosPorCategoria, totalGastos: totalGastosCategorias } = useMemo(() => {
-    return agruparGastosPorCategoria(gastosPeriodo)
-  }, [gastosPeriodo])
-
-  // Gráfico 3: Evolución acumulada del balance
-  const datosEvolucion = useMemo(() => {
-    return calcularEvolucionBalance(datosMensuales)
-  }, [datosMensuales])
-
-  // Gráfico 4: Análisis de la regla 50/30/20
-  const analisisRegla = useMemo(() => {
-    return analizarRegla503020(gastosPeriodo, totalIngresos, totalAhorradoPeriodo)
-  }, [gastosPeriodo, totalIngresos, totalAhorradoPeriodo])
+  const datosEvolucion = useMemo(
+    () => (reporte ? mensualesDesdeApi(reporte.monthly, reporte.balance_evolution) : []),
+    [reporte],
+  )
+  const gastosPorCategoria = useMemo(
+    () => (reporte ? gastosPorCategoriaDesdeApi(reporte.expenses_by_category) : []),
+    [reporte],
+  )
+  const analisisRegla = useMemo(
+    () => (reporte ? reglaReportesDesdeApi(reporte.rule_503020) : null),
+    [reporte],
+  )
 
   const handleCambioFechasCustom = (nuevaInicio, nuevaFin) => {
     setFechaInicioCustom(nuevaInicio)
@@ -152,6 +124,12 @@ function Reportes() {
           onChangeCustomDates={handleCambioFechasCustom}
           etiquetaRango={`${etiqueta} (${etiquetaRangoCompleto})`}
         />
+
+        {error && (
+          <div className="login-form__alert login-form__alert--error" role="alert">
+            <span>{error}</span>
+          </div>
+        )}
 
         {/* Resumen Financiero del Período */}
         <section
@@ -188,19 +166,19 @@ function Reportes() {
         {/* Cuadrícula de Gráficos Analíticos */}
         <div className="reports-charts-grid">
           {/* Gráfico 1: Ingresos vs Gastos */}
-          <IncomeExpenseChart datosMensuales={datosMensuales} />
+          <IncomeExpenseChart datosMensuales={datosEvolucion} />
 
           {/* Gráfico 2: Gastos por categoría */}
           <CategoryExpensesChart
             categorias={gastosPorCategoria}
-            totalGastos={totalGastosCategorias}
+            totalGastos={totalGastos}
           />
 
           {/* Gráfico 3: Evolución del balance en el tiempo */}
           <BalanceEvolutionChart evolucionDatos={datosEvolucion} />
 
           {/* Gráfico 4: Análisis de la regla 50/30/20 */}
-          <Rule503020Card analisis={analisisRegla} />
+          {analisisRegla && <Rule503020Card analisis={analisisRegla} />}
         </div>
       </div>
 

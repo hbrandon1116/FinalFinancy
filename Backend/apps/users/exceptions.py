@@ -7,6 +7,9 @@ The centralized DRF exception handler preserves declared contract codes such as
 
 from rest_framework import exceptions, status
 
+# Re-exported for backwards compatibility: the class now lives in ``common``.
+from apps.common.exceptions import DuplicateResource  # noqa: F401
+
 
 class ReauthenticationFailed(exceptions.APIException):
     """The current password supplied by an authenticated user is incorrect."""
@@ -14,11 +17,3 @@ class ReauthenticationFailed(exceptions.APIException):
     status_code = status.HTTP_400_BAD_REQUEST
     default_detail = "La contraseña actual no coincide."
     default_code = "reauth_failed"
-
-
-class DuplicateResource(exceptions.APIException):
-    """A unique user attribute already exists."""
-
-    status_code = status.HTTP_409_CONFLICT
-    default_detail = "Ya existe un recurso con esos datos."
-    default_code = "duplicate_resource"

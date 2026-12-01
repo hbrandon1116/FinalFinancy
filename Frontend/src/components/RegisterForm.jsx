@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../hooks/useAuth'
+import { mensajeDeError } from '../services/api'
 
 /**
  * RegisterForm
@@ -8,11 +10,10 @@ import { Link } from 'react-router-dom'
  * Gestiona el estado de los campos, validación reactiva de nombre, correo,
  * contraseña (mínimo 8 caracteres), confirmación y aceptación de términos.
  *
- * Por ahora no realiza peticiones HTTP reales al backend de Django;
- * muestra un estado informativo indicando que la integración con la API
- * se realizará en el sprint de backend.
+ * Crea la cuenta contra la API (POST /auth/register/) y abre la sesión.
  */
 function RegisterForm() {
+  const { registrarse } = useAuth()
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -115,21 +116,22 @@ function RegisterForm() {
     setIsLoading(true)
     setSubmitNotice(null)
 
-    // Simulación visual de envío para verificar el estado de carga y prevenir duplicados
-    // TODO: Conectar con services/api.js cuando el backend de Django esté disponible:
-    // const response = await api.post('/auth/register', {
-    //   name: formData.name.trim(),
-    //   email: formData.email.trim(),
-    //   password: formData.password
-    // })
-    setTimeout(() => {
-      setIsLoading(false)
-      setSubmitNotice({
-        type: 'info',
-        message:
-          '¡Validación exitosa! El registro todavía no está conectado al backend de Django REST Framework.',
+    try {
+      await registrarse({
+        nombre: formData.name.trim(),
+        email: formData.email.trim(),
+        password: formData.password,
       })
-    }, 700)
+    } catch (error) {
+      setSubmitNotice({
+        type: 'error',
+        message:
+          error.code === 'duplicate_resource'
+            ? 'Ya existe una cuenta con ese correo electrónico.'
+            : mensajeDeError(error, 'No fue posible crear la cuenta.'),
+      })
+      setIsLoading(false)
+    }
   }
 
   const hasMinLength = formData.password.length >= 8

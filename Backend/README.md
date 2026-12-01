@@ -1,10 +1,11 @@
 # FinalFinancy — Backend
 
 Backend Django del MVP de FinalFinancy. La base técnica deja el proyecto, la
-configuración de Django REST Framework/SimpleJWT y PostgreSQL preparados. La
-fase 1 implementa autenticación, perfil y gestión de cuenta; **los modelos
-financieros y los endpoints de negocio todavía no existen** y el registro
-completo se habilita en la fase 2 con las categorías predeterminadas.
+configuración de Django REST Framework/SimpleJWT y PostgreSQL preparados. Están
+implementadas las siete fases del contrato: autenticación y cuenta, categorías
+(con registro completo y catálogo predeterminado), metas de ahorro, movimientos
+con idempotencia, presupuestos, aportes a metas, y dashboard y reportes. El
+frontend ya consume esta API.
 
 La fuente de verdad de la arquitectura, el contrato y las reglas está en
 [`docs/backend`](../docs/backend):
@@ -119,11 +120,9 @@ python manage.py check --database default
 
 El modelo base `users.User` fue definido y se configuró
 `AUTH_USER_MODEL = "users.User"` antes de cualquier migración. La migración
-inicial `apps/users/migrations/0001_initial.py` ya fue generada, pero **no se
-aplicó**: no se crearon tablas de usuarios, categorías, movimientos,
-presupuestos ni metas. Los endpoints de autenticación implementados en fase 1 no
-aplican migraciones por sí mismos; esto debe hacerse explícitamente cuando
-PostgreSQL esté disponible.
+inicial de `users` y las migraciones de `common` (idempotencia), `categories`,
+`savings`, `movements` y `budgets` están generadas. Las migraciones no se aplican
+solas: ejecuta `python manage.py migrate` cuando PostgreSQL esté disponible.
 
 Para aplicarla, cuando PostgreSQL esté disponible, ejecuta:
 
@@ -144,12 +143,12 @@ python manage.py runserver 8000
 
 `runserver` comprueba las migraciones y necesita PostgreSQL disponible; si el
 servicio de base de datos está detenido, el arranque no completa. La API se
-expone bajo `http://localhost:8000/api/v1/`. La fase 1 publica
-`/auth/login/`, `/auth/refresh/`, `/auth/logout/`, `/auth/csrf/` y
-`/users/me/*`; `/auth/register/` y los endpoints financieros todavía no existen.
+expone bajo `http://localhost:8000/api/v1/` con autenticación (`/auth/*`,
+`/users/me/*`), `/categories/`, `/movements/`, `/budgets/`, `/savings-goals/`
+(+ `/contributions/`), `/dashboard/summary/` y `/reports/overview/`.
 El panel de Django está en `http://localhost:8000/admin/`.
 
-Las 20 pruebas HTTP de autenticación requieren una base de datos. En este
+Las pruebas HTTP requieren una base de datos. En este
 entorno se ejecutaron con una base SQLite efímera porque PostgreSQL local no
 estaba disponible; esa ejecución no sustituye la validación pendiente de la
 migración y las constraints en PostgreSQL. Con PostgreSQL disponible, ejecuta:
@@ -206,8 +205,15 @@ Cada app contiene la estructura para sus futuros `models.py`, `serializers.py`,
   `CORS_ALLOWED_ORIGINS` o `CSRF_TRUSTED_ORIGINS`; también falla con
   `REFRESH_COOKIE_SECURE=false`, `ALLOWED_HOSTS` con comodines u orígenes HTTP.
   Los orígenes deben ser exactos, HTTPS, sin comodines ni barra final.
-- Los endpoints de registro completo siguen pendientes de la fase 2. No hay
-  endpoints financieros, idempotencia ni reglas de negocio implementadas.
+- Las creaciones financieras (`POST /movements/` y `POST
+  /savings-goals/{id}/contributions/`) exigen `Idempotency-Key`; el registro
+  se guarda completo en la misma transacción que el movimiento y un reintento
+  con la misma clave reproduce la respuesta (`Idempotent-Replay: true`). Los
+  registros vencen según `IDEMPOTENCY_TTL_HOURS`; límpialos periódicamente con
+  `python manage.py purge_idempotency`.
+- Los datos financieros son siempre del usuario autenticado: un recurso ajeno
+  responde 404. Totales, presupuestos, progreso de metas y la regla 50/30/20 se
+  calculan en el servidor a partir de los movimientos (nada derivado se guarda).
 - `.env` está excluido de Git y `.env.example` solo contiene placeholders.
 - Si una credencial se expone en Git, eliminar el archivo no basta: debe
   rotarse y, si corresponde, purgarse del historial.

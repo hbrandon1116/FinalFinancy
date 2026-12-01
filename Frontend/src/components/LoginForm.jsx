@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../hooks/useAuth'
+import { mensajeDeError } from '../services/api'
 
 /**
  * LoginForm
@@ -8,11 +10,11 @@ import { Link } from 'react-router-dom'
  * Maneja el estado local de los campos, validaciones en tiempo real
  * y estados de carga y deshabilitado.
  *
- * Por ahora no realiza peticiones HTTP reales al backend de Django;
- * muestra un estado informativo indicando que la integración con la API
- * se realizará en el sprint de backend.
+ * Inicia sesión contra la API (POST /auth/login/). Al tener éxito, las rutas
+ * públicas redirigen automáticamente al dashboard.
  */
 function LoginForm() {
+  const { iniciarSesion } = useAuth()
   const [formData, setFormData] = useState({
     email: '',
     password: '',
@@ -70,17 +72,18 @@ function LoginForm() {
     setIsLoading(true)
     setSubmitNotice(null)
 
-    // Simulación visual de envío para verificar el estado de carga
-    // TODO: Conectar con services/api.js cuando el backend de Django esté disponible:
-    // const response = await api.post('/auth/login', { email: formData.email, password: formData.password })
-    setTimeout(() => {
-      setIsLoading(false)
+    try {
+      await iniciarSesion(formData.email.trim(), formData.password)
+    } catch (error) {
       setSubmitNotice({
-        type: 'info',
+        type: 'error',
         message:
-          '¡Validación exitosa! La autenticación todavía no está conectada al backend de Django REST Framework.',
+          error.status === 429
+            ? 'Demasiados intentos. Espera un momento e inténtalo de nuevo.'
+            : mensajeDeError(error, 'No fue posible iniciar sesión.'),
       })
-    }, 700)
+      setIsLoading(false)
+    }
   }
 
   return (

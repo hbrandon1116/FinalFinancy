@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 
 import DashboardHeader from '../components/DashboardHeader'
@@ -8,21 +8,46 @@ import BudgetRule from '../components/BudgetRule'
 import NewMovementModal from '../components/NewMovementModal'
 
 import { useMovimientos } from '../hooks/useMovimientos'
-import { regla503020 } from '../data/mockData'
+import { analiticaApi } from '../services/finance'
+import { mensajeDeError } from '../services/api'
+import { movimientoDesdeApi, reglaDashboardDesdeApi } from '../services/adapters'
 
 /**
  * Dashboard
  *
  * Página principal de la aplicación: resumen financiero del mes.
- * Consume los movimientos y el resumen del contexto unificado para mantener
- * consistencia total con el módulo de Movimientos.
+ * Los totales, la regla 50/30/20 y los movimientos recientes los calcula el
+ * backend (GET /dashboard/summary/); se recargan cuando cambian los movimientos.
  */
 function Dashboard() {
   const [modalAbierto, setModalAbierto] = useState(false)
   const { toggleSidebar } = useOutletContext()
-  const { movimientos, resumenMensual, agregarMovimiento } = useMovimientos()
+  const { agregarMovimiento, version } = useMovimientos()
+  const [datos, setDatos] = useState(null)
+  const [error, setError] = useState(null)
 
-  const { ingresos, gastos, balance } = resumenMensual
+  useEffect(() => {
+    let activo = true
+    analiticaApi
+      .dashboard({ recent_limit: 5 })
+      .then((respuesta) => {
+        if (!activo) return
+        setDatos(respuesta)
+        setError(null)
+      })
+      .catch((e) => {
+        if (activo) setError(mensajeDeError(e, 'No se pudo cargar el resumen.'))
+      })
+    return () => {
+      activo = false
+    }
+  }, [version])
+
+  const ingresos = Number(datos?.summary.income_total) || 0
+  const gastos = Number(datos?.summary.expense_total) || 0
+  const balance = Number(datos?.summary.net_balance) || 0
+  const regla503020 = datos ? reglaDashboardDesdeApi(datos.rule_503020) : []
+  const recientes = datos ? datos.recent_movements.map(movimientoDesdeApi) : []
 
   return (
     <>
@@ -33,6 +58,12 @@ function Dashboard() {
       />
 
       <div className="dashboard">
+        {error && (
+          <div className="login-form__alert login-form__alert--error" role="alert">
+            <span>{error}</span>
+          </div>
+        )}
+
         {/* Tarjetas de resumen */}
         <section className="dashboard__summary" aria-label="Resumen financiero del mes">
           <SummaryCard
@@ -59,7 +90,7 @@ function Dashboard() {
         {/* Contenido inferior: regla 50/30/20 y movimientos recientes */}
         <div className="dashboard__bottom">
           <BudgetRule categorias={regla503020} />
-          <RecentMovements movimientos={movimientos} />
+          <RecentMovements movimientos={recientes} />
         </div>
       </div>
 

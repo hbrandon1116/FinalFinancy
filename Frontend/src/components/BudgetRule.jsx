@@ -21,10 +21,10 @@ function BudgetRule({ categorias }) {
 
       <div className="budget-rule__grid">
         {categorias.map((cat) => {
-          const porcentajeUsado = Math.min(
-            Math.round((cat.gastado / cat.limite) * 100),
-            100,
-          )
+          const porcentajeUsado =
+            cat.limite > 0
+              ? Math.min(Math.round((cat.gastado / cat.limite) * 100), 100)
+              : 0
 
           return (
             <article key={cat.id} className="budget-rule__item">

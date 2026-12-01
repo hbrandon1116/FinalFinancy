@@ -1,6 +1,59 @@
-"""SavingsGoal model.
+"""SavingsGoal model (database-design.md §4.5).
 
-The SavingsGoal model will be implemented in phase 3. Its status is calculated
-from target_amount, deadline and registered transfers; it is not a database
-column.
+Only ``target_amount``, ``deadline`` and ``archived_at`` are persisted. The
+saved amount, remaining amount, progress and status are always derived from the
+goal's ``savings_transfer`` movements, so they can never go out of sync.
 """
+
+from django.db import models
+from django.db.models import Q
+from django.db.models.functions import Lower
+
+from apps.common.models import BaseModel
+
+
+class SavingsGoal(BaseModel):
+    user = models.ForeignKey(
+        "users.User",
+        on_delete=models.PROTECT,
+        related_name="savings_goals",
+    )
+    name = models.CharField(max_length=100)
+    description = models.TextField(null=True, blank=True, max_length=2000)
+    target_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    deadline = models.DateField()
+    archived_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "savings_savingsgoal"
+        verbose_name = "meta de ahorro"
+        verbose_name_plural = "metas de ahorro"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(target_amount__gt=0),
+                name="savings_goal_target_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(name__regex=r"^[^[:space:]].*[^[:space:]]$"),
+                name="savings_goal_name_trimmed_min_length",
+            ),
+            models.UniqueConstraint(
+                "user",
+                Lower("name"),
+                condition=Q(archived_at__isnull=True),
+                name="savings_goal_user_name_lower_active_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["user", "archived_at", "deadline"],
+                name="savings_goal_user_state_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+    @property
+    def is_archived(self) -> bool:
+        return self.archived_at is not None

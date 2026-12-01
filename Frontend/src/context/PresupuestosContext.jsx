@@ -1,220 +1,134 @@
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect } from 'react'
 import { PresupuestosContext } from './presupuestosContextInstance'
-import { presupuestos as mockPresupuestosIniciales } from '../data/mockData'
+import { categoriasApi, presupuestosApi } from '../services/finance'
+import { mensajeDeError } from '../services/api'
+import { presupuestoDesdeApi } from '../services/adapters'
 import { useMovimientos } from '../hooks/useMovimientos'
 import { obtenerClaveMes } from '../utils/format'
 
 /**
  * PresupuestosProvider
  *
- * Administra el estado global en memoria de los presupuestos mensuales.
- * Se integra directamente con los movimientos para calcular gastos y porcentajes
- * sin redundancia ni inconsistencias de datos.
+ * Presupuestos mensuales del período activo. El gastado, restante, porcentaje y
+ * estado los calcula el backend (solo suma gastos de la categoría y del mes),
+ * por lo que se recargan cada vez que cambian los movimientos.
  */
 export function PresupuestosProvider({ children }) {
-  const { movimientos, categoriasBase, categoriasDisponibles } = useMovimientos()
+  const { categoriasBase, version, invalidar } = useMovimientos()
 
-  const [presupuestos, setPresupuestos] = useState(() => [...mockPresupuestosIniciales])
+  const [presupuestosDelPeriodo, setPresupuestosDelPeriodo] = useState([])
+  const [resumenApi, setResumenApi] = useState(null)
   const [periodoActivo, setPeriodoActivo] = useState(() => obtenerClaveMes(new Date()))
+  const [recarga, setRecarga] = useState(0)
 
-  /**
-   * Agrega un nuevo presupuesto mensual.
-   * Valida que no exista ya un presupuesto para la misma categoría y período.
-   *
-   * @param {object} nuevoPresupuesto
-   * @param {string} nuevoPresupuesto.categoria
-   * @param {number|string} nuevoPresupuesto.limite
-   * @param {string} nuevoPresupuesto.mes - Formato 'YYYY-MM'
-   * @returns {{ ok: boolean, error?: string, presupuesto?: object }}
-   */
-  const agregarPresupuesto = useCallback(
-    ({ categoria, limite, mes }) => {
-      const catNormalizada = categoria.trim()
-      const mesNormalizado = mes.trim()
-      const limiteNumerico = Math.abs(Number(limite) || 0)
+  useEffect(() => {
+    let activo = true
+    presupuestosApi
+      .listar(periodoActivo)
+      .then((datos) => {
+        if (!activo) return
+        setPresupuestosDelPeriodo(datos.results.map(presupuestoDesdeApi))
+        setResumenApi(datos.summary)
+      })
+      .catch(() => {
+        if (activo) {
+          setPresupuestosDelPeriodo([])
+          setResumenApi(null)
+        }
+      })
+    return () => {
+      activo = false
+    }
+  }, [periodoActivo, version, recarga])
 
-      // Comprobar duplicados
-      const existe = presupuestos.some(
-        (p) =>
-          p.mes === mesNormalizado &&
-          p.categoria.toLowerCase() === catNormalizada.toLowerCase(),
+  const resolverCategoriaGasto = useCallback(
+    async (nombre) => {
+      const limpio = (nombre || '').trim()
+      const existente = categoriasBase.find(
+        (c) => c.tipo === 'gasto' && c.nombre.toLowerCase() === limpio.toLowerCase(),
       )
+      if (existente) return existente.id
+      const creada = await categoriasApi.crear({ name: limpio, kind: 'expense' })
+      invalidar()
+      return creada.id
+    },
+    [categoriasBase, invalidar],
+  )
 
-      if (existe) {
+  const agregarPresupuesto = useCallback(
+    async ({ categoria, limite, mes }) => {
+      try {
+        const categoriaId = await resolverCategoriaGasto(categoria)
+        await presupuestosApi.crear({
+          category_id: categoriaId,
+          period: mes.trim(),
+          limit_amount: Number(limite).toFixed(2),
+        })
+        setRecarga((n) => n + 1)
+        return { ok: true }
+      } catch (error) {
         return {
           ok: false,
-          error: `Ya existe un presupuesto para la categoría "${catNormalizada}" en este período.`,
+          error:
+            error.code === 'duplicate_resource'
+              ? `Ya existe un presupuesto para la categoría "${categoria}" en este período.`
+              : mensajeDeError(error, 'No se pudo guardar el presupuesto.'),
         }
       }
-
-      const item = {
-        id: Date.now(),
-        categoria: catNormalizada,
-        limite: limiteNumerico,
-        mes: mesNormalizado,
-      }
-
-      setPresupuestos((prev) => [item, ...prev])
-      return { ok: true, presupuesto: item }
     },
-    [presupuestos],
+    [resolverCategoriaGasto],
   )
 
-  /**
-   * Modifica el límite o categoría de un presupuesto existente.
-   *
-   * @param {number|string} id
-   * @param {object} datosActualizados
-   * @returns {{ ok: boolean, error?: string }}
-   */
-  const editarPresupuesto = useCallback(
-    (id, { limite, categoria, mes }) => {
-      const limiteNumerico = Math.abs(Number(limite) || 0)
-      const catNormalizada = categoria ? categoria.trim() : null
-      const mesNormalizado = mes ? mes.trim() : null
-
-      // Validar duplicados si se modifica categoría o mes
-      if (catNormalizada || mesNormalizado) {
-        const presActual = presupuestos.find((p) => p.id === id)
-        const catFinal = catNormalizada || presActual?.categoria || ''
-        const mesFinal = mesNormalizado || presActual?.mes || ''
-
-        const existeDuplicado = presupuestos.some(
-          (p) =>
-            p.id !== id &&
-            p.mes === mesFinal &&
-            p.categoria.toLowerCase() === catFinal.toLowerCase(),
-        )
-
-        if (existeDuplicado) {
-          return {
-            ok: false,
-            error: `Ya existe otro presupuesto para "${catFinal}" en el período seleccionado.`,
-          }
-        }
-      }
-
-      setPresupuestos((prev) =>
-        prev.map((p) => {
-          if (p.id !== id) return p
-          return {
-            ...p,
-            limite: limiteNumerico > 0 ? limiteNumerico : p.limite,
-            categoria: catNormalizada || p.categoria,
-            mes: mesNormalizado || p.mes,
-          }
-        }),
-      )
-
+  const editarPresupuesto = useCallback(async (id, { limite, mes }) => {
+    try {
+      const cuerpo = {}
+      if (limite !== undefined) cuerpo.limit_amount = Number(limite).toFixed(2)
+      if (mes) cuerpo.period = mes.trim()
+      await presupuestosApi.editar(id, cuerpo)
+      setRecarga((n) => n + 1)
       return { ok: true }
-    },
-    [presupuestos],
-  )
-
-  /**
-   * Elimina un presupuesto por su ID.
-   * @param {number|string} id
-   */
-  const eliminarPresupuesto = useCallback((id) => {
-    setPresupuestos((prev) => prev.filter((p) => p.id !== id))
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error.code === 'duplicate_resource'
+            ? 'Ya existe otro presupuesto para esa categoría en el período seleccionado.'
+            : mensajeDeError(error, 'No se pudo actualizar el presupuesto.'),
+      }
+    }
   }, [])
 
-  /**
-   * Enriquecimiento dinámico de los presupuestos del período activo con:
-   * - Dinero gastado (sumado desde los movimientos de gasto del mismo mes y categoría)
-   * - Dinero restante
-   * - Porcentaje de consumo
-   * - Estado visual: 'normal' (<80%), 'alerta' (80%-100%), 'superado' (>100%)
-   */
-  const presupuestosDelPeriodo = useMemo(() => {
-    // Filtrar presupuestos del mes activo
-    const listaMes = presupuestos.filter((p) => p.mes === periodoActivo)
-
-    // Filtrar movimientos del mes activo que sean gastos
-    const gastosMes = movimientos.filter((m) => {
-      if (m.tipo !== 'gasto') return false
-      const claveMes = obtenerClaveMes(m.fecha)
-      return claveMes === periodoActivo
-    })
-
-    // Calcular el acumulado por categoría de los gastos del mes
-    const gastosPorCategoria = new Map()
-    gastosMes.forEach((m) => {
-      const catKey = (m.categoria || '').toLowerCase().trim()
-      const monto = Number(m.valor ?? m.monto) || 0
-      gastosPorCategoria.set(catKey, (gastosPorCategoria.get(catKey) || 0) + monto)
-    })
-
-    return listaMes.map((p) => {
-      const catKey = (p.categoria || '').toLowerCase().trim()
-      const gastado = gastosPorCategoria.get(catKey) || 0
-      const limite = Number(p.limite) || 0
-      const restante = Math.max(0, limite - gastado)
-      const excedidoPor = Math.max(0, gastado - limite)
-      const porcentaje = limite > 0 ? Math.round((gastado / limite) * 100) : 0
-
-      let estado = 'normal'
-      if (porcentaje > 100) {
-        estado = 'superado'
-      } else if (porcentaje >= 80) {
-        estado = 'alerta'
-      }
-
-      return {
-        ...p,
-        gastado,
-        restante,
-        excedidoPor,
-        porcentaje,
-        estado,
-      }
-    })
-  }, [presupuestos, periodoActivo, movimientos])
-
-  /**
-   * Resumen general del período seleccionado:
-   * Total presupuestado, total gastado y dinero disponible.
-   */
-  const resumenPeriodo = useMemo(() => {
-    let totalPresupuestado = 0
-    let totalGastado = 0
-
-    presupuestosDelPeriodo.forEach((p) => {
-      totalPresupuestado += p.limite
-      totalGastado += p.gastado
-    })
-
-    const disponible = totalPresupuestado - totalGastado
-    const porcentajeGlobal =
-      totalPresupuestado > 0 ? Math.round((totalGastado / totalPresupuestado) * 100) : 0
-
-    return {
-      totalPresupuestado,
-      totalGastado,
-      totalDisponible: disponible,
-      porcentajeGlobal,
+  const eliminarPresupuesto = useCallback(async (id) => {
+    try {
+      await presupuestosApi.eliminar(id)
+      setRecarga((n) => n + 1)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: mensajeDeError(error, 'No se pudo eliminar el presupuesto.') }
     }
-  }, [presupuestosDelPeriodo])
+  }, [])
 
-  /**
-   * Lista de categorías de gasto sugeridas (de las bases y de movimientos).
-   */
-  const categoriasGastoDisponibles = useMemo(() => {
-    const nombres = new Set()
-    categoriasBase
-      .filter((c) => c.tipo === 'gasto')
-      .forEach((c) => nombres.add(c.nombre))
+  /** Totales del período calculados por el backend. */
+  const resumenPeriodo = useMemo(() => {
+    const presupuestado = Number(resumenApi?.budgeted_total) || 0
+    const gastado = Number(resumenApi?.spent_total) || 0
+    return {
+      totalPresupuestado: presupuestado,
+      totalGastado: gastado,
+      totalDisponible: presupuestado - gastado,
+      porcentajeGlobal: Math.round(resumenApi?.usage_percent || 0),
+    }
+  }, [resumenApi])
 
-    categoriasDisponibles.forEach((cat) => {
-      nombres.add(cat)
-    })
-
-    return Array.from(nombres)
-  }, [categoriasBase, categoriasDisponibles])
+  /** Categorías de gasto disponibles para presupuestar. */
+  const categoriasGastoDisponibles = useMemo(
+    () => categoriasBase.filter((c) => c.tipo === 'gasto').map((c) => c.nombre),
+    [categoriasBase],
+  )
 
   const value = useMemo(
     () => ({
-      presupuestos,
+      presupuestos: presupuestosDelPeriodo,
       presupuestosDelPeriodo,
       resumenPeriodo,
       periodoActivo,
@@ -225,7 +139,6 @@ export function PresupuestosProvider({ children }) {
       categoriasGastoDisponibles,
     }),
     [
-      presupuestos,
       presupuestosDelPeriodo,
       resumenPeriodo,
       periodoActivo,

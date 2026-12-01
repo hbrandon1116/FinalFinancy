@@ -1,6 +1,16 @@
-"""Budget routes.
+"""Budget routes (api-contract.md §8)."""
 
-To be implemented in phase 5.
-"""
+from django.urls import path
 
-urlpatterns = []
+from .views import BudgetDetailView, BudgetListCreateView
+
+app_name = "budgets"
+
+urlpatterns = [
+    path("budgets/", BudgetListCreateView.as_view(), name="budget-list"),
+    path(
+        "budgets/<uuid:pk>/",
+        BudgetDetailView.as_view(),
+        name="budget-detail",
+    ),
+]

@@ -60,6 +60,12 @@ class CsrfRateThrottle(_ScopedIPThrottle):
     scope = "auth_csrf"
 
 
+class RegisterRateThrottle(_ScopedIPThrottle):
+    """Limit account creation from one IP address."""
+
+    scope = "auth_register"
+
+
 # Compatibility alias for code or tests that refer to the IP throttle by its
 # previous name.
 LoginRateThrottle = LoginIPRateThrottle

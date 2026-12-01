@@ -62,9 +62,9 @@ function Presupuestos() {
   }
 
   // Guardar edición de presupuesto
-  const handleActualizarPresupuesto = (datos) => {
+  const handleActualizarPresupuesto = async (datos) => {
     if (presupuestoAEditar) {
-      const res = editarPresupuesto(presupuestoAEditar.id, datos)
+      const res = await editarPresupuesto(presupuestoAEditar.id, datos)
       if (res.ok) {
         setPresupuestoAEditar(null)
       }
@@ -73,11 +73,11 @@ function Presupuestos() {
   }
 
   // Confirmar eliminación
-  const handleConfirmarEliminar = () => {
-    if (presupuestoAEliminar) {
-      eliminarPresupuesto(presupuestoAEliminar.id)
-      setPresupuestoAEliminar(null)
-    }
+  const handleConfirmarEliminar = async () => {
+    if (!presupuestoAEliminar) return
+    const res = await eliminarPresupuesto(presupuestoAEliminar.id)
+    if (!res.ok) window.alert(res.error)
+    setPresupuestoAEliminar(null)
   }
 
   return (

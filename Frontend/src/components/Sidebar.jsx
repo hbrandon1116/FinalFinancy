@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import { useAuth } from '../hooks/useAuth'
 import BrandMark from './ui/BrandMark'
 
 /**
@@ -66,6 +67,8 @@ const navItems = [
 ]
 
 function Sidebar({ isOpen, onClose }) {
+  const { cerrarSesion } = useAuth()
+
   return (
     <>
       {/* Overlay para cerrar el sidebar en móvil. */}
@@ -115,9 +118,7 @@ function Sidebar({ isOpen, onClose }) {
           <button
             className="sidebar__link sidebar__logout"
             type="button"
-            onClick={() => {
-              // TODO: implementar cierre de sesión real.
-            }}
+            onClick={cerrarSesion}
             aria-label="Cerrar sesión"
           >
             <span className="sidebar__link-icon">{icons.cerrarSesion}</span>

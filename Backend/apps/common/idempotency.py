@@ -1,5 +1,133 @@
-"""Idempotency helpers.
+"""Idempotency for financial creations (api-contract.md §1.8).
 
-The atomic IdempotencyRecord flow will be implemented with movements in phase 4.
-No intermediate state or "in progress" response is part of the contract.
+Flow: look up ``(user, key)``; replay on a matching fingerprint, ``409`` on a
+different one; otherwise run the operation and insert the *complete* record in
+the same atomic transaction. The ``UNIQUE (user, key)`` constraint arbitrates
+concurrent requests: the loser rolls back, re-reads the committed record in a
+fresh transaction and replays it. Validation errors and 500s are never stored.
 """
+
+import hashlib
+import json
+import uuid
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from .exceptions import (
+    IdempotencyConflict,
+    IdempotencyKeyRequired,
+    InvalidIdempotencyKey,
+)
+from .models import IdempotencyRecord
+
+HEADER = "HTTP_IDEMPOTENCY_KEY"
+UNIQUE_CONSTRAINT = "common_idempotency_user_key_uniq"
+
+
+def parse_idempotency_key(request) -> uuid.UUID:
+    raw = request.META.get(HEADER)
+    if raw is None or not raw.strip():
+        raise IdempotencyKeyRequired()
+    try:
+        return uuid.UUID(raw.strip())
+    except ValueError as exc:
+        raise InvalidIdempotencyKey() from exc
+
+
+def build_fingerprint(request, operation: str) -> str:
+    """SHA-256 of method, operation, normalized path and canonical body."""
+    body = json.dumps(
+        request.data,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
+    material = "\n".join(
+        [request.method.upper(), operation, request.path.rstrip("/"), body]
+    )
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _ttl() -> timedelta:
+    return timedelta(hours=settings.IDEMPOTENCY_TTL_HOURS)
+
+
+def _find_record(user, key):
+    """Return the live record for ``(user, key)``; purge it if expired."""
+    record = IdempotencyRecord.objects.filter(
+        user=user, idempotency_key=key
+    ).first()
+    if record is not None and record.expires_at <= timezone.now():
+        record.delete()
+        return None
+    return record
+
+
+def _replay_or_conflict(record, operation, fingerprint):
+    if (
+        record.operation != operation
+        or record.request_fingerprint != fingerprint
+    ):
+        raise IdempotencyConflict()
+    return record.response_status, record.response_body, True
+
+
+def _is_key_violation(exc: IntegrityError) -> bool:
+    diag = getattr(exc.__cause__, "diag", None)
+    name = getattr(diag, "constraint_name", None)
+    return name == UNIQUE_CONSTRAINT or UNIQUE_CONSTRAINT in str(exc)
+
+
+def run_idempotent(request, *, user, operation, execute):
+    """Run ``execute()`` once per ``(user, Idempotency-Key)``.
+
+    ``execute`` runs inside ``transaction.atomic()`` and must return
+    ``(status_code, response_body_dict)``. Returns
+    ``(status_code, body, replayed)``.
+    """
+    key = parse_idempotency_key(request)
+    fingerprint = build_fingerprint(request, operation)
+
+    # Two passes: the second only happens after losing a concurrent race.
+    for _ in range(2):
+        existing = _find_record(user, key)
+        if existing is not None:
+            return _replay_or_conflict(existing, operation, fingerprint)
+
+        try:
+            with transaction.atomic():
+                status_code, body = execute()
+                now = timezone.now()
+                IdempotencyRecord.objects.create(
+                    user=user,
+                    idempotency_key=key,
+                    operation=operation,
+                    request_fingerprint=fingerprint,
+                    response_status=status_code,
+                    response_body=body,
+                    expires_at=now + _ttl(),
+                )
+            return status_code, body, False
+        except IntegrityError as exc:
+            if not _is_key_violation(exc):
+                raise
+            # Lost the race: the whole transaction rolled back. Loop to read
+            # the winner's committed record in a new transaction.
+            continue
+
+    existing = _find_record(user, key)
+    if existing is not None:
+        return _replay_or_conflict(existing, operation, fingerprint)
+    raise IntegrityError("No se pudo resolver la clave de idempotencia.")
+
+
+def purge_expired_records() -> int:
+    """Delete expired records (run periodically). Returns rows removed."""
+    deleted, _ = IdempotencyRecord.objects.filter(
+        expires_at__lte=timezone.now()
+    ).delete()
+    return deleted

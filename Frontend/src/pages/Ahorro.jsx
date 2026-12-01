@@ -57,9 +57,9 @@ function Ahorro() {
   }
 
   // Manejador para actualizar meta editada
-  const handleActualizarMeta = (datos) => {
+  const handleActualizarMeta = async (datos) => {
     if (metaAEditar) {
-      const res = editarMeta(metaAEditar.id, datos)
+      const res = await editarMeta(metaAEditar.id, datos)
       if (res.ok) {
         setMetaAEditar(null)
       }
@@ -68,9 +68,9 @@ function Ahorro() {
   }
 
   // Manejador para registrar aporte
-  const handleGuardarAporte = (datos) => {
+  const handleGuardarAporte = async (datos) => {
     if (metaParaAporte) {
-      const res = registrarAporte(metaParaAporte.id, datos)
+      const res = await registrarAporte(metaParaAporte.id, datos)
       if (res.ok) {
         setMetaParaAporte(null)
       }
@@ -79,11 +79,11 @@ function Ahorro() {
   }
 
   // Manejador para confirmar eliminación
-  const handleConfirmarEliminar = () => {
-    if (metaAEliminar) {
-      eliminarMeta(metaAEliminar.id)
-      setMetaAEliminar(null)
-    }
+  const handleConfirmarEliminar = async () => {
+    if (!metaAEliminar) return
+    const res = await eliminarMeta(metaAEliminar.id)
+    if (!res.ok) window.alert(res.error)
+    setMetaAEliminar(null)
   }
 
   return (

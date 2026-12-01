@@ -75,8 +75,7 @@ export function formatearFecha(fecha) {
  */
 export function aFechaInput(fecha) {
   if (!fecha) {
-    const hoy = new Date()
-    return hoy.toISOString().split('T')[0]
+    return aFechaInput(new Date())
   }
 
   // Si ya viene en formato YYYY-MM-DD
@@ -86,7 +85,7 @@ export function aFechaInput(fecha) {
 
   const d = new Date(fecha)
   if (Number.isNaN(d.getTime())) {
-    return new Date().toISOString().split('T')[0]
+    return aFechaInput(new Date())
   }
 
   // Obtener año, mes, día locales

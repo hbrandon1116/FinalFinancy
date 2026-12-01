@@ -63,7 +63,7 @@ function GoalFormInner({ metaAEditar, onSave, onClose }) {
     setTouched((prev) => ({ ...prev, [campo]: true }))
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setSubmitIntentado(true)
     setErrorServidor(null)
@@ -75,7 +75,7 @@ function GoalFormInner({ metaAEditar, onSave, onClose }) {
     const numObj = Math.abs(Number(objetivo))
     const fechaISO = new Date(`${fechaLimite}T23:59:59`).toISOString()
 
-    const resultado = onSave({
+    const resultado = await onSave({
       nombre: nombre.trim(),
       objetivo: numObj,
       fechaLimite: fechaISO,

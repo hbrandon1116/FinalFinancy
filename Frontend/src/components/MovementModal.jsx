@@ -8,7 +8,7 @@ import { useMovimientos } from '../hooks/useMovimientos'
  * sin requerir useEffect ni provocar renders cascada.
  */
 function MovementFormInner({ movimientoAEditar, onSave, onClose }) {
-  const { categoriasBase, categoriasDisponibles } = useMovimientos()
+  const { categoriasBase } = useMovimientos()
   const esEdicion = Boolean(movimientoAEditar)
 
   const [tipo, setTipo] = useState(() => movimientoAEditar?.tipo || 'gasto')
@@ -26,14 +26,14 @@ function MovementFormInner({ movimientoAEditar, onSave, onClose }) {
 
   const [touched, setTouched] = useState({})
   const [submitIntentado, setSubmitIntentado] = useState(false)
+  const [enviando, setEnviando] = useState(false)
+  const [errorServidor, setErrorServidor] = useState(null)
 
   // Obtener sugerencias de categorías según el tipo seleccionado
   const categoriasSugeridas = useMemo(() => {
     const filtradas = categoriasBase.filter((c) => c.tipo === tipo).map((c) => c.nombre)
-    const combinadas = new Set(filtradas)
-    categoriasDisponibles.forEach((cat) => combinadas.add(cat))
-    return Array.from(combinadas)
-  }, [tipo, categoriasBase, categoriasDisponibles])
+    return Array.from(new Set(filtradas))
+  }, [tipo, categoriasBase])
 
   // Validaciones
   const errores = useMemo(() => {
@@ -81,11 +81,12 @@ function MovementFormInner({ movimientoAEditar, onSave, onClose }) {
     setTouched((prev) => ({ ...prev, [campo]: true }))
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setSubmitIntentado(true)
+    setErrorServidor(null)
 
-    if (tieneErrores) {
+    if (tieneErrores || enviando) {
       return
     }
 
@@ -104,7 +105,13 @@ function MovementFormInner({ movimientoAEditar, onSave, onClose }) {
     }
 
     if (onSave) {
-      onSave(datosGuardar)
+      setEnviando(true)
+      const resultado = await onSave(datosGuardar)
+      setEnviando(false)
+      if (resultado && resultado.ok === false) {
+        setErrorServidor(resultado.error || 'No se pudo guardar el movimiento.')
+        return
+      }
     }
 
     onClose()
@@ -114,6 +121,12 @@ function MovementFormInner({ movimientoAEditar, onSave, onClose }) {
 
   return (
     <form className="modal__form" onSubmit={handleSubmit} noValidate>
+      {errorServidor && (
+        <div className="login-form__alert login-form__alert--error" role="alert">
+          <span>{errorServidor}</span>
+        </div>
+      )}
+
       {/* Tipo de movimiento */}
       <div className="modal__field">
         <label className="modal__label">Tipo de movimiento</label>
@@ -123,6 +136,7 @@ function MovementFormInner({ movimientoAEditar, onSave, onClose }) {
             role="radio"
             aria-checked={tipo === 'gasto'}
             className={`modal__toggle ${tipo === 'gasto' ? 'modal__toggle--active modal__toggle--gasto' : ''}`}
+            disabled={esEdicion}
             onClick={() => setTipo('gasto')}
           >
             <svg
@@ -146,6 +160,7 @@ function MovementFormInner({ movimientoAEditar, onSave, onClose }) {
             role="radio"
             aria-checked={tipo === 'ingreso'}
             className={`modal__toggle ${tipo === 'ingreso' ? 'modal__toggle--active modal__toggle--ingreso' : ''}`}
+            disabled={esEdicion}
             onClick={() => setTipo('ingreso')}
           >
             <svg
@@ -297,8 +312,9 @@ function MovementFormInner({ movimientoAEditar, onSave, onClose }) {
         <button
           type="submit"
           className="modal__btn modal__btn--primary"
+          disabled={enviando}
         >
-          {esEdicion ? 'Actualizar movimiento' : 'Guardar movimiento'}
+          {enviando ? 'Guardando…' : esEdicion ? 'Actualizar movimiento' : 'Guardar movimiento'}
         </button>
       </div>
     </form>

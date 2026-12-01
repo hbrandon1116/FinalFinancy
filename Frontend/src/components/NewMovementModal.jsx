@@ -17,13 +17,7 @@ import { useMovimientos } from '../hooks/useMovimientos'
 function NewMovementModal({ isOpen, onClose, onSave, movimientoAEditar = null }) {
   const { agregarMovimiento } = useMovimientos()
 
-  const handleSave = (datos) => {
-    if (onSave) {
-      onSave(datos)
-    } else {
-      agregarMovimiento(datos)
-    }
-  }
+  const handleSave = (datos) => (onSave ? onSave(datos) : agregarMovimiento(datos))
 
   return (
     <MovementModal

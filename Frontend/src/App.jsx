@@ -1,6 +1,8 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 
 import MainLayout from './layouts/MainLayout'
+import { AuthProvider } from './context/AuthContext'
+import { ProtectedRoute, PublicOnlyRoute } from './components/ProtectedRoute'
 import Login from './pages/Login'
 import Registro from './pages/Registro'
 import Dashboard from './pages/Dashboard'
@@ -17,30 +19,37 @@ import Ajustes from './pages/Ajustes'
  * No contiene lógica de negocio ni interfaz: cada vista vive en su página y
  * la estructura común en layouts/MainLayout.jsx.
  *
- * Nota: la protección de rutas se añadirá cuando exista el contexto de
- * autenticación.
+ * Las rutas de la aplicación están protegidas por ProtectedRoute y las de
+ * acceso por PublicOnlyRoute (ver context/AuthContext.jsx).
  */
 function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        {/* Raíz: aún no hay sesión, se redirige al acceso. */}
-        <Route path="/" element={<Navigate to="/login" replace />} />
+      <AuthProvider>
+        <Routes>
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
 
-        {/* Rutas públicas. */}
-        <Route path="/login" element={<Login />} />
-        <Route path="/registro" element={<Registro />} />
+          {/* Rutas públicas (redirigen al dashboard si ya hay sesión). */}
+          <Route element={<PublicOnlyRoute />}>
+            <Route path="/login" element={<Login />} />
+            <Route path="/registro" element={<Registro />} />
+          </Route>
 
-        {/* Rutas de la aplicación, comparten MainLayout. */}
-        <Route element={<MainLayout />}>
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/movimientos" element={<Movimientos />} />
-          <Route path="/reportes" element={<Reportes />} />
-          <Route path="/ahorro" element={<Ahorro />} />
-          <Route path="/presupuestos" element={<Presupuestos />} />
-          <Route path="/ajustes" element={<Ajustes />} />
-        </Route>
-      </Routes>
+          {/* Rutas de la aplicación: requieren sesión y comparten MainLayout. */}
+          <Route element={<ProtectedRoute />}>
+            <Route element={<MainLayout />}>
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/movimientos" element={<Movimientos />} />
+              <Route path="/reportes" element={<Reportes />} />
+              <Route path="/ahorro" element={<Ahorro />} />
+              <Route path="/presupuestos" element={<Presupuestos />} />
+              <Route path="/ajustes" element={<Ajustes />} />
+            </Route>
+          </Route>
+
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </AuthProvider>
     </BrowserRouter>
   )
 }

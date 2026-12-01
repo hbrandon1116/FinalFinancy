@@ -1,6 +1,16 @@
-"""Category routes.
+"""Category routes (api-contract.md §6)."""
 
-To be implemented in phase 2.
-"""
+from django.urls import path
 
-urlpatterns = []
+from .views import CategoryDetailView, CategoryListCreateView
+
+app_name = "categories"
+
+urlpatterns = [
+    path("categories/", CategoryListCreateView.as_view(), name="category-list"),
+    path(
+        "categories/<uuid:pk>/",
+        CategoryDetailView.as_view(),
+        name="category-detail",
+    ),
+]

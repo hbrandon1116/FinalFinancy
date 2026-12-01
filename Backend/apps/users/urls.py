@@ -10,11 +10,13 @@ from .views import (
     MeView,
     PasswordChangeView,
     RefreshView,
+    RegisterView,
 )
 
 app_name = "users"
 
 urlpatterns = [
+    path("auth/register/", RegisterView.as_view(), name="auth-register"),
     path("auth/login/", LoginView.as_view(), name="auth-login"),
     path("auth/refresh/", RefreshView.as_view(), name="auth-refresh"),
     path("auth/logout/", LogoutView.as_view(), name="auth-logout"),
@@ -31,5 +33,3 @@ urlpatterns = [
         name="user-deactivate",
     ),
 ]
-# POST /auth/register/ is intentionally absent until phase 2 can create the
-# default Category catalog in the same transaction as the User.

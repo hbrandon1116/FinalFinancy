@@ -263,20 +263,6 @@ class AuthenticationAPITests(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
-    def test_registration_endpoint_is_not_enabled_in_phase_one(self):
-        response = self.client.post(
-            "/api/v1/auth/register/",
-            {
-                "full_name": "Laura Gómez",
-                "email": "nueva@example.com",
-                "password": "ClaveSegura123",
-                "accept_terms": True,
-            },
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-
     # ------------------------------------------------------------------
     # CSRF and refresh
     # ------------------------------------------------------------------

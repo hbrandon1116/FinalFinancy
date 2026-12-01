@@ -8,7 +8,7 @@ transitions stay here so they can be reused by tests and future endpoints.
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.models import update_last_login
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.settings import api_settings
@@ -17,6 +17,8 @@ from rest_framework_simplejwt.token_blacklist.models import (
     OutstandingToken,
 )
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
+
+from apps.common.exceptions import DuplicateResource
 
 User = get_user_model()
 
@@ -178,3 +180,29 @@ def anonymize_account(user):
             ]
         )
         revoke_all_refresh_tokens(user)
+
+
+def register_user(*, full_name, email, password):
+    """Create the account, record the terms and seed default categories.
+
+    Everything happens in one transaction: if any step fails no account is
+    created (api-contract.md §4.1). ``terms_accepted_at`` is always set by the
+    server.
+    """
+    # Imported here to keep ``users`` importable before ``categories`` is ready.
+    from apps.categories.services import create_default_categories
+
+    try:
+        with transaction.atomic():
+            user = User.objects.create_user(
+                email=email,
+                password=password,
+                full_name=full_name,
+                terms_accepted_at=timezone.now(),
+            )
+            create_default_categories(user)
+    except IntegrityError as exc:
+        raise DuplicateResource(
+            "Ya existe una cuenta con ese correo electrónico."
+        ) from exc
+    return user

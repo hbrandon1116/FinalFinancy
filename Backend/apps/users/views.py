@@ -14,6 +14,7 @@ from .serializers import (
     PasswordChangeSerializer,
     ProfileUpdateSerializer,
     ReauthenticationSerializer,
+    RegistrationSerializer,
     UserResourceSerializer,
 )
 from .services import (
@@ -21,6 +22,7 @@ from .services import (
     change_password,
     create_token_pair,
     deactivate_account,
+    register_user,
     revoke_refresh_token,
     rotate_refresh_token,
 )
@@ -30,6 +32,7 @@ from .throttles import (
     LoginIPRateThrottle,
     LogoutRateThrottle,
     RefreshRateThrottle,
+    RegisterRateThrottle,
 )
 from .tokens import (
     access_token_expires_in,
@@ -64,6 +67,31 @@ class PublicAuthAPIView(APIView):
 
     def get_authenticate_header(self, request):
         return "Bearer"
+
+
+class RegisterView(PublicAuthAPIView):
+    """POST /api/v1/auth/register/ — account + default categories."""
+
+    throttle_classes = [RegisterRateThrottle]
+
+    def post(self, request):
+        serializer = RegistrationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user = register_user(
+            full_name=data["full_name"],
+            email=data["email"],
+            password=data["password"],
+        )
+
+        refresh, access = create_token_pair(user)
+        response = Response(
+            _token_response_payload(user, access),
+            status=status.HTTP_201_CREATED,
+        )
+        set_refresh_cookie(response, refresh)
+        set_csrf_cookie(request, response)
+        return response
 
 
 class LoginView(PublicAuthAPIView):

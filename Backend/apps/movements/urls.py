@@ -1,6 +1,16 @@
-"""Movement routes.
+"""Movement routes (api-contract.md §7)."""
 
-To be implemented in phase 4.
-"""
+from django.urls import path
 
-urlpatterns = []
+from .views import MovementDetailView, MovementListCreateView
+
+app_name = "movements"
+
+urlpatterns = [
+    path("movements/", MovementListCreateView.as_view(), name="movement-list"),
+    path(
+        "movements/<uuid:pk>/",
+        MovementDetailView.as_view(),
+        name="movement-detail",
+    ),
+]

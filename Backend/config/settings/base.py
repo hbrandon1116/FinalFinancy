@@ -186,6 +186,7 @@ REST_FRAMEWORK = {
         "auth_refresh": "30/min",
         "auth_logout": "30/min",
         "auth_csrf": "60/min",
+        "auth_register": "10/hour",
     },
 }
 
@@ -221,6 +222,7 @@ IDEMPOTENCY_TTL_HOURS = env_int("IDEMPOTENCY_TTL_HOURS", 24)
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
+CORS_EXPOSE_HEADERS = ["Idempotent-Replay"]
 
 CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
 CSRF_COOKIE_HTTPONLY = False

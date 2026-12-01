@@ -143,24 +143,22 @@ function Movimientos() {
   }
 
   // Manejador para guardar nuevo movimiento
-  const handleGuardarNuevo = (datos) => {
-    agregarMovimiento(datos)
-  }
+  const handleGuardarNuevo = (datos) => agregarMovimiento(datos)
 
   // Manejador para actualizar movimiento editado
-  const handleActualizarMovimiento = (datos) => {
-    if (movimientoAEditar) {
-      editarMovimiento(movimientoAEditar.id, datos)
-      setMovimientoAEditar(null)
-    }
+  const handleActualizarMovimiento = async (datos) => {
+    if (!movimientoAEditar) return undefined
+    const res = await editarMovimiento(movimientoAEditar.id, datos)
+    if (res.ok) setMovimientoAEditar(null)
+    return res
   }
 
   // Manejador para eliminar movimiento confirmado
-  const handleConfirmarEliminar = () => {
-    if (movimientoAEliminar) {
-      eliminarMovimiento(movimientoAEliminar.id)
-      setMovimientoAEliminar(null)
-    }
+  const handleConfirmarEliminar = async () => {
+    if (!movimientoAEliminar) return
+    const res = await eliminarMovimiento(movimientoAEliminar.id)
+    if (!res.ok) window.alert(res.error)
+    setMovimientoAEliminar(null)
   }
 
   return (
