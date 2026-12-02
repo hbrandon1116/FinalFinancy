@@ -125,7 +125,7 @@ async function request(path, options = {}, reintentado = false) {
     withHeaders = false,
   } = options
 
-  const url = new URL(`${API_BASE_URL}${path}`)
+  const url = new URL(`${API_BASE_URL}${path}`, window.location.origin)
   Object.entries(params || {}).forEach(([clave, valor]) => {
     if (valor !== undefined && valor !== null && valor !== '') {
       url.searchParams.set(clave, valor)
