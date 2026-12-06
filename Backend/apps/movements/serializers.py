@@ -7,13 +7,14 @@ from apps.categories.models import Category
 from apps.common.exceptions import ArchivedGoal
 from apps.common.fields import UTCDateTimeField
 from apps.common.validators import amount_field, reject_unknown_fields
-from apps.savings.models import SavingsGoal
+from apps.savings.models import FUND_NAME, SavingsGoal
 
 from .models import Movement
 
 CONTRIBUTION_HINT = (
     "Las transferencias a ahorro se crean con "
-    "POST /api/v1/savings-goals/{id}/contributions/."
+    "POST /api/v1/savings-goals/{id}/contributions/ o "
+    "POST /api/v1/savings-fund/contributions/."
 )
 
 
@@ -22,6 +23,7 @@ class MovementSerializer(serializers.ModelSerializer):
 
     category = serializers.SerializerMethodField()
     savings_goal = serializers.SerializerMethodField()
+    savings_fund = serializers.SerializerMethodField()
     amount = serializers.DecimalField(
         max_digits=14, decimal_places=2, coerce_to_string=True
     )
@@ -38,6 +40,7 @@ class MovementSerializer(serializers.ModelSerializer):
             "movement_date",
             "category",
             "savings_goal",
+            "savings_fund",
             "created_at",
             "updated_at",
         ]
@@ -55,6 +58,11 @@ class MovementSerializer(serializers.ModelSerializer):
         if obj.savings_goal is None:
             return None
         return {"id": str(obj.savings_goal.id), "name": obj.savings_goal.name}
+
+    def get_savings_fund(self, obj):
+        if obj.savings_fund is None:
+            return None
+        return {"id": str(obj.savings_fund.id), "name": FUND_NAME}
 
 
 def _owned_category(user, category_id):
@@ -104,8 +112,9 @@ class MovementCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         reject_unknown_fields(
             self,
-            ["savings_goal_id"],
-            "Este endpoint no acepta savings_goal_id. " + CONTRIBUTION_HINT,
+            ["savings_goal_id", "savings_fund_id"],
+            "Este endpoint no acepta relaciones de ahorro. "
+            + CONTRIBUTION_HINT,
         )
         user = self.context["request"].user
         category = _owned_category(user, attrs.pop("category_id"))
@@ -132,6 +141,7 @@ class MovementUpdateSerializer(serializers.Serializer):
     movement_date = serializers.DateField(required=False)
     category_id = serializers.UUIDField(required=False, allow_null=True)
     savings_goal_id = serializers.UUIDField(required=False, allow_null=True)
+    savings_fund_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate_description(self, value):
         return _clean_description(value)
@@ -144,6 +154,15 @@ class MovementUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Debe enviar al menos un campo para actualizar."
             )
+        if "savings_fund_id" in attrs:
+            raise serializers.ValidationError(
+                {
+                    "savings_fund_id": [
+                        "La relación de un aporte con el fondo no se puede "
+                        "modificar."
+                    ]
+                }
+            )
 
         user = self.context["request"].user
         movement = self.instance
@@ -154,7 +173,17 @@ class MovementUpdateSerializer(serializers.Serializer):
                     {"category_id": ["Una transferencia no tiene categoría."]}
                 )
             attrs.pop("category_id", None)
-            if "savings_goal_id" in attrs:
+            if movement.savings_fund_id is not None:
+                if "savings_goal_id" in attrs:
+                    raise serializers.ValidationError(
+                        {
+                            "savings_goal_id": [
+                                "Un aporte al fondo no puede convertirse en "
+                                "aporte a una meta."
+                            ]
+                        }
+                    )
+            elif "savings_goal_id" in attrs:
                 goal_id = attrs.pop("savings_goal_id")
                 if goal_id is None:
                     raise serializers.ValidationError(

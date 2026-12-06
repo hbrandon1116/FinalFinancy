@@ -1,12 +1,12 @@
 # Contrato de API — FinalFinancy
 
-> Estado: **contrato oficial del MVP; implementación por fases en curso**.
-> La fase 1 implementa login, refresh, logout, CSRF, perfil y gestión de cuenta.
-> El registro completo (`POST /auth/register/`) sigue deshabilitado hasta la
-> fase 2, porque debe crear las categorías predeterminadas en la misma
-> transacción. Los endpoints financieros aún no están implementados. La
-> migración inicial de `users` está generada, pero no se ha aplicado en
-> PostgreSQL.
+> Estado: **contrato oficial del MVP; implementado**.
+> La autenticación (login, refresh, logout, CSRF, perfil y gestión de cuenta),
+> el registro con categorías predeterminadas y los recursos financieros
+> (categorías, movimientos, presupuestos, metas, fondo principal, dashboard y
+> reportes) están implementados. La suite del backend (179 pruebas) se ejecutó
+> contra PostgreSQL 15 efímero; las migraciones están generadas, pero su
+> aplicación en Supabase es un paso operativo pendiente.
 > Base URL local: `http://localhost:8000/api/v1`
 > Formato: JSON UTF-8. Autenticación: JWT Bearer para el access token y refresh
 > token en cookie `HttpOnly` (Django REST Framework + SimpleJWT).
@@ -142,30 +142,32 @@ anterior mediante el `EXCEPTION_HANDLER` personalizado, ya implementado en
 usuario también usan `not_found`, para evitar enumeración. El handler conserva
 los códigos declarados por la excepción (`code=` o `default_code`), incluidos
 `duplicate_resource`, `resource_in_use`, `archived_goal`, `csrf_failed`,
-`reauth_failed` e `idempotency_conflict`; está cubierto por 8 pruebas
-unitarias, no por endpoints reales todavía.
+`reauth_failed` e `idempotency_conflict`; está cubierto por pruebas unitarias y
+por las pruebas de API de los endpoints.
 
 ### 1.7 Reglas transversales
 
 - Todo recurso de negocio se filtra por el usuario del token. Nunca se acepta
   `user_id` en el cuerpo de una petición.
-- Los ID de categorías, metas y movimientos de otro usuario responden `404`.
+- Los ID de categorías, metas, fondos y movimientos de otro usuario responden
+  `404`.
 - `POST` de creación devuelve `201`; `DELETE` devuelve `204` sin cuerpo.
 - No se permite cambiar `movement_type` ni `Category.kind` después de creados.
 - Los importes siempre son positivos; el significado lo da el tipo.
 - Escrituras que afectan varias filas se ejecutan en una transacción atómica.
 - El refresh token no se expone en JSON; la API usa cookies `HttpOnly` y CSRF.
-- Toda creación financiera (ingreso/gasto o aporte a meta) exige
-  `Idempotency-Key`.
+- Toda creación financiera (ingreso/gasto, aporte a meta o aporte al fondo)
+  exige `Idempotency-Key`.
 
 ### 1.8 Idempotencia de creaciones financieras
 
-`Idempotency-Key` es **obligatorio** en `POST /movements/` y en
-`POST /savings-goals/{id}/contributions/`. El valor debe ser un UUID válido
-generado por el cliente para cada acción del usuario; el cliente debe reutilizar
-la misma clave al reintentar esa acción. Las claves de las dos operaciones no son
-intercambiables: la misma clave usada en endpoints distintos produce
-`409 idempotency_conflict`.
+`Idempotency-Key` es **obligatorio** en `POST /movements/`,
+`POST /savings-goals/{id}/contributions/` y
+`POST /savings-fund/contributions/`. El valor debe ser un UUID válido generado
+por el cliente para cada acción del usuario; el cliente debe reutilizar la misma
+clave al reintentar esa acción. Las claves de las distintas operaciones no son
+intercambiables: como el fingerprint incluye la ruta, la misma clave usada en
+endpoints distintos produce `409 idempotency_conflict`.
 
 Comportamiento:
 
@@ -238,12 +240,17 @@ transacción.
 | 29 | PATCH | `/savings-goals/{id}/` | Editar meta. | Sí |
 | 30 | DELETE | `/savings-goals/{id}/` | Archivar meta (conserva historia). | Sí |
 | 31 | GET | `/savings-goals/{id}/contributions/` | Historial de aportes de la meta. | Sí |
-| 32 | POST | `/savings-goals/{id}/contributions/` | Crear el único canal de aportes (`savings_transfer`). | Sí |
+| 32 | POST | `/savings-goals/{id}/contributions/` | Crear un aporte a una meta (`savings_transfer`). | Sí |
 | 33 | GET | `/dashboard/summary/` | Resumen del dashboard por mes. | Sí |
 | 34 | GET | `/reports/overview/` | Datos consolidados de reportes por rango. | Sí |
+| 35 | GET | `/savings-fund/` | Consultar el fondo principal (representación en cero si no está inicializado). | Sí |
+| 36 | POST | `/savings-fund/` | Inicializar el fondo de forma idempotente. | Sí |
+| 37 | GET | `/savings-fund/contributions/` | Historial de aportes al fondo. | Sí |
+| 38 | POST | `/savings-fund/contributions/` | Aportar al fondo (`savings_transfer`). | Sí |
 
-**Estado de implementación:** ninguno de estos 34 endpoints está implementado.
-La tabla anterior es el contrato objetivo, no una lista de rutas disponibles.
+**Estado de implementación:** los 38 endpoints están implementados y cubiertos
+por pruebas de API contra PostgreSQL. `POST /savings-fund/` es idempotente por
+naturaleza: `201` la primera vez y `200` después.
 
 **Orden de entrega:** el agrupamiento de la tabla no es el orden de
 implementación. La secuencia de modelos y migraciones está en
@@ -251,19 +258,19 @@ implementación. La secuencia de modelos y migraciones está en
 [diseño de base de datos, §3.2](./database-design.md).
 A nivel de API se traduce en:
 
-| Fase | Endpoints que se habilitan |
+| Fase | Endpoints habilitados |
 | --- | --- |
-| 1 | Autenticación y perfil (`/auth/*`, `/users/me/*`); el registro completo con categorías predeterminadas se cierra en la fase 2. |
+| 1 | Autenticación y perfil (`/auth/*`, `/users/me/*`) y registro completo con categorías predeterminadas. |
 | 2 | `/categories/*` y finalización del registro con catálogo inicial. |
 | 3 | `/savings-goals/*` sin aportes. |
 | 4 | `/movements/*` para `income`/`expense`, con `Idempotency-Key`. |
 | 5 | `/budgets/*` y consumo mensual. |
-| 6 | `/savings-goals/{id}/contributions/*`; único canal de `savings_transfer`. |
+| 6 | `/savings-goals/{id}/contributions/*` y `/savings-fund/*`; canales de `savings_transfer`. |
 | 7 | `/dashboard/*` y `/reports/*`. |
 
-La autenticación JWT/cookies/CSRF es transversal y debe estar operativa antes de
-exponer las rutas protegidas. La suite actual de 29 pruebas no ejerce ninguno de
-estos endpoints.
+La autenticación JWT/cookies/CSRF es transversal a todos los recursos. Las fases
+descritas ya están implementadas; la suite del backend (179 pruebas) ejerce los
+endpoints con `APIClient` y PostgreSQL 15 efímero.
 
 Quedan **fuera del MVP** y no tienen endpoint: retiros de ahorro, cuentas
 bancarias, saldos iniciales, cambio de correo, recuperación de contraseña,
@@ -327,12 +334,13 @@ Ingreso o gasto:
     "kind": "expense"
   },
   "savings_goal": null,
+  "savings_fund": null,
   "created_at": "2026-11-10T18:22:00Z",
   "updated_at": "2026-11-10T18:22:00Z"
 }
 ```
 
-Transferencia a ahorro:
+Transferencia a una meta de ahorro:
 
 ```json
 {
@@ -346,15 +354,38 @@ Transferencia a ahorro:
     "id": "f1a2b3c4-d5e6-4f70-8a91-b2c3d4e5f607",
     "name": "Fondo de Emergencia"
   },
+  "savings_fund": null,
   "created_at": "2026-11-11T14:00:00Z",
   "updated_at": "2026-11-11T14:00:00Z"
 }
 ```
 
-La transferencia **no tiene categoría**. Esa es la garantía visible de que no
+Transferencia al fondo principal:
+
+```json
+{
+  "id": "f2a3b4c5-d6e7-4f80-9a91-b2c3d4e5f608",
+  "movement_type": "savings_transfer",
+  "amount": "250000.00",
+  "description": "Aporte al fondo principal de ahorro",
+  "movement_date": "2026-11-12",
+  "category": null,
+  "savings_goal": null,
+  "savings_fund": {
+    "id": "a2b3c4d5-e6f7-4a80-8b91-c2d3e4f5a609",
+    "name": "Fondo principal de ahorro"
+  },
+  "created_at": "2026-11-12T13:00:00Z",
+  "updated_at": "2026-11-12T13:00:00Z"
+}
+```
+
+La transferencia **no tiene categoría** y tiene **exactamente un destino**: una
+meta o el fondo principal, nunca ambos. Esa es la garantía visible de que no
 entra en presupuestos ni en gastos. En este recurso se puede leer una
 transferencia existente; su **creación** se hace exclusivamente por
-`POST /savings-goals/{id}/contributions/`, no por `POST /movements/`.
+`POST /savings-goals/{id}/contributions/` o
+`POST /savings-fund/contributions/`, no por `POST /movements/`.
 
 ### 3.4 `BudgetResource`
 
@@ -440,14 +471,63 @@ aportes garantiza la forma y añade comodidad:
 }
 ```
 
+### 3.7 `SavingsFundResource`
+
+```json
+{
+  "id": "a2b3c4d5-e6f7-4a80-8b91-c2d3e4f5a609",
+  "name": "Fondo principal de ahorro",
+  "initialized": true,
+  "balance": "1250000.00",
+  "contributions_count": 3,
+  "last_contribution_date": "2026-11-12",
+  "created_at": "2026-11-01T12:00:00Z",
+  "updated_at": "2026-11-12T13:00:00Z"
+}
+```
+
+`balance`, `contributions_count` y `last_contribution_date` son campos
+calculados; no son columnas. El fondo no tiene objetivo, fecha límite, progreso,
+importe restante ni saldo máximo. Si aún no está inicializado, `GET` devuelve una
+representación en cero:
+
+```json
+{
+  "id": null,
+  "name": "Fondo principal de ahorro",
+  "initialized": false,
+  "balance": "0.00",
+  "contributions_count": 0,
+  "last_contribution_date": null,
+  "created_at": null,
+  "updated_at": null
+}
+```
+
+### 3.8 `SavingsFundContributionResource`
+
+```json
+{
+  "movement": { "...MovementResource de tipo savings_transfer con savings_fund" },
+  "fund": {
+    "id": "a2b3c4d5-e6f7-4a80-8b91-c2d3e4f5a609",
+    "name": "Fondo principal de ahorro",
+    "balance": "1250000.00",
+    "contributions_count": 3
+  }
+}
+```
+
+Es el mismo `Movement` de §3.3 vinculado a `savings_fund`; no existe una tabla
+independiente de aportes.
+
 ## 4. Autenticación
 
 ### 4.1 POST `/auth/register/`
 
-> **Estado fase 1:** no habilitado. La ruta no se publica todavía porque la
-> creación completa exige el catálogo de categorías predeterminadas de la fase 2
-> dentro de la misma transacción. Existe un serializer de validación reutilizable,
-> pero no un endpoint incompleto. La ruta responderá `404` hasta la fase 2.
+> **Estado:** habilitado. El registro crea la cuenta, fija
+> `terms_accepted_at` y crea el catálogo de categorías predeterminadas en la
+> misma transacción.
 
 | Atributo | Valor |
 | --- | --- |
@@ -773,6 +853,7 @@ conserva para no romper el historial.
 | `movement_type` | enum | `income`, `expense` o `savings_transfer`. |
 | `category` | UUID | Filtra por categoría (para ingresos/gastos). |
 | `savings_goal` | UUID | Filtra aportes de una meta. |
+| `savings_fund` | UUID | Filtra aportes del fondo principal. |
 | `month` | `YYYY-MM` | Atajo para el mes calendario completo. |
 | `date_from` | `YYYY-MM-DD` | Desde, inclusive. |
 | `date_to` | `YYYY-MM-DD` | Hasta, inclusive. |
@@ -837,8 +918,10 @@ responder `400`.
 
 - La categoría debe ser del usuario y su `kind` debe coincidir con el tipo.
 - `savings_transfer` se rechaza con `400 validation_error`; el mensaje debe
-  indicar que se use `POST /savings-goals/{id}/contributions/`.
-- `savings_goal_id` no forma parte de este request y se rechaza si se envía.
+  indicar que se use `POST /savings-goals/{id}/contributions/` o
+  `POST /savings-fund/contributions/`.
+- `savings_goal_id` y `savings_fund_id` no forman parte de este request y se
+  rechazan si se envían.
 - `Idempotency-Key` debe ser un UUID y es obligatorio; ver §1.8. La operación
   registrada es `create_income_expense`.
 - Internamente usa `movements.services.create_income_expense`, que delega en el
@@ -878,13 +961,19 @@ Reglas:
 - `movement_type` es inmutable; enviarlo produce `400`.
 - Para un ingreso/gasto se puede cambiar `category_id`; `savings_goal_id` debe
   permanecer `null`.
-- Para una transferencia se puede cambiar `savings_goal_id` (si es del usuario y
-  está activa) o los campos comunes; `category_id` debe permanecer `null`. Si la
-  meta destino está archivada, responde `409 archived_goal`.
-- El cambio de importe de una transferencia cambia el progreso de la meta de
-  forma automática al ser un cálculo derivado.
+- Para una transferencia a una meta se puede cambiar `savings_goal_id` (si es del
+  usuario y está activa) o los campos comunes; `category_id` debe permanecer
+  `null`. Si la meta destino está archivada, responde `409 archived_goal`.
+- Una transferencia al fondo no puede convertirse en aporte a una meta ni
+  cambiar de fondo: `savings_fund_id` es inmutable y `savings_goal_id` se rechaza
+  con `400` en un aporte al fondo. Sí se pueden editar `amount`, `description` y
+  `movement_date`.
+- El cambio de importe de una transferencia a una meta cambia el progreso de la
+  meta; el de una transferencia al fondo cambia el saldo del fondo. Ambos son
+  cálculos derivados.
 - Este endpoint no crea aportes nuevos. Para crear un `savings_transfer` se usa
-  `POST /savings-goals/{id}/contributions/`; `POST /movements/` solo crea
+  `POST /savings-goals/{id}/contributions/` o
+  `POST /savings-fund/contributions/`; `POST /movements/` solo crea
   `income`/`expense`.
 - Error `400` si la nueva relación no respeta la forma del tipo.
 
@@ -892,7 +981,7 @@ Reglas:
 
 | Atributo | Valor |
 | --- | --- |
-| Descripción | Elimina el movimiento. Si es una transferencia, reduce el progreso de la meta. |
+| Descripción | Elimina el movimiento. Si es una transferencia, reduce el progreso de la meta o el saldo del fondo. |
 | Autenticación | Sí |
 | Éxito | `204 No Content` |
 
@@ -982,7 +1071,11 @@ presupuesto. Validar el nuevo periodo y el duplicado. **Errores**: `400`, `404`,
 
 `204 No Content`. No afecta movimientos. `404` si no pertenece al usuario.
 
-## 9. Metas de ahorro
+## 9. Ahorro: metas y fondo principal
+
+Las metas (§9.1–§9.7) y el fondo principal (§9.8–§9.11) son destinos de ahorro
+independientes. Un aporte pertenece a exactamente uno de los dos y nunca se
+mezcla con gastos ni presupuestos.
 
 ### 9.1 GET `/savings-goals/`
 
@@ -1141,12 +1234,109 @@ con otro payload devuelve `409 idempotency_conflict`. No se devuelve un 409 de
 4. Devuelve el movimiento y la meta recalculada.
 
 No crea gasto, no toca presupuestos y no modifica totales de gasto. La operación
-se ejecuta con `transaction.atomic()`. Este endpoint es el **único canal de
-creación** de transferencias a ahorro; `Movement` sigue siendo la única fuente de
-verdad y no existe una tabla adicional de aportes.
+se ejecuta con `transaction.atomic()`. Este endpoint es uno de los dos canales de
+creación de transferencias a ahorro (el otro es el fondo principal); `Movement`
+sigue siendo la única fuente de verdad y no existe una tabla adicional de
+aportes.
 
 **Errores**: `400 validation_error`, `400 idempotency_key_required`,
 `400 invalid_idempotency_key`, `404 not_found`, `409 archived_goal`,
+`409 idempotency_conflict`.
+
+### 9.8 GET `/savings-fund/`
+
+| Atributo | Valor |
+| --- | --- |
+| Descripción | Devuelve el fondo principal del usuario. Si aún no existe, devuelve la representación con `initialized=false` y saldo `0.00`; no crea la fila. |
+| Autenticación | Sí |
+| Éxito | `200 OK` con `SavingsFundResource` (§3.7). |
+
+El fondo es único por usuario y no tiene objetivo, fecha límite, progreso,
+importe restante ni saldo máximo. `balance`, `contributions_count` y
+`last_contribution_date` se derivan de sus movimientos `savings_transfer`.
+
+### 9.9 POST `/savings-fund/`
+
+| Atributo | Valor |
+| --- | --- |
+| Descripción | Inicializa el fondo principal del usuario de forma idempotente. |
+| Autenticación | Sí |
+| Request | Sin cuerpo; se puede enviar `{}`. No requiere `Idempotency-Key` porque la operación es idempotente por naturaleza. |
+| Éxito | `201 Created` la primera vez; `200 OK` en llamadas posteriores, con el mismo recurso. |
+
+**Efectos**
+
+1. Crea como máximo una fila `SavingsFund` por usuario (`UNIQUE (user_id)`).
+2. Si dos peticiones concurrentes intentan crearlo, una gana y la otra relee el
+   fondo confirmado; no se produce un segundo fondo ni un error 500.
+3. El primer aporte también inicializa el fondo de forma perezosa dentro de la
+   misma operación, por lo que no es obligatorio llamar antes a este endpoint.
+4. No modifica movimientos, gastos, presupuestos ni metas.
+
+**Errores**: `401 authentication_required`, `429 throttled`.
+
+### 9.10 GET `/savings-fund/contributions/`
+
+| Atributo | Valor |
+| --- | --- |
+| Descripción | Historial de aportes al fondo principal. |
+| Autenticación | Sí |
+| Éxito | `200 OK` paginado con `MovementResource`. |
+
+**Query params**: `date_from`, `date_to`, `ordering` (por defecto
+`-movement_date,-created_at`), `page` y `page_size`. Devuelve solo movimientos
+`savings_transfer` del fondo del usuario; nunca aportes a metas ni gastos. Si el
+fondo no está inicializado, devuelve una página vacía. La edición y eliminación
+de un aporte existente se hacen por `/movements/{id}/`.
+
+### 9.11 POST `/savings-fund/contributions/`
+
+| Atributo | Valor |
+| --- | --- |
+| Descripción | Registra un aporte al fondo como `Movement` tipo `savings_transfer`. |
+| Autenticación | Sí |
+| Header obligatorio | `Idempotency-Key: <UUID>` |
+| Éxito | `201 Created` con `SavingsFundContributionResource`; en un replay, el mismo `201` con `Idempotent-Replay: true`. |
+
+**Request**
+
+```json
+{
+  "amount": "250000.00",
+  "movement_date": "2026-11-12",
+  "description": "Aporte al fondo principal"
+}
+```
+
+| Campo | Tipo | Obligatorio | Validación |
+| --- | --- | --- | --- |
+| `amount` | string | Sí | > 0, máximo 14 dígitos y 2 decimales. |
+| `movement_date` | date | No | Por defecto la fecha actual en `America/Bogota`. |
+| `description` | string | No | Si se omite: `"Aporte al fondo principal de ahorro"`. Entre 2 y 255 caracteres si se envía. |
+
+**Idempotencia**: el header es obligatorio y la operación registrada es
+`create_savings_transfer`. El fingerprint incluye la ruta, por lo que una clave
+usada antes en el endpoint de aportes a metas produce
+`409 idempotency_conflict`. El registro idempotente se inserta completo en la
+misma transacción que el movimiento.
+
+**Efectos transaccionales**
+
+1. Inicializa el fondo si es el primer aporte.
+2. Crea un `Movement` con `movement_type="savings_transfer"`, `category=NULL`,
+   `savings_goal=NULL` y `savings_fund=fondo`.
+3. Serializa el movimiento y el fondo recalculado, y confirma el registro de
+   idempotencia en la misma transacción.
+4. Aumenta el saldo del fondo y `savings_total` del periodo; reduce
+   `available_money`; **no** altera `expense_total`, **no** consume presupuestos
+   y **no** modifica ninguna meta. `net_balance` tampoco cambia.
+5. `Movement` sigue siendo la única fuente de verdad; no existe una tabla de
+   aportes al fondo.
+
+No existen retiros del fondo en el MVP. Un aporte es siempre positivo.
+
+**Errores**: `400 validation_error`, `400 idempotency_key_required`,
+`400 invalid_idempotency_key`, `401 authentication_required`,
 `409 idempotency_conflict`.
 
 ## 10. Dashboard
@@ -1231,9 +1421,11 @@ verdad y no existe una tabla adicional de aportes.
 }
 ```
 
-`savings_total` = aportes del mes. `savings_accumulated` = suma de todos los
-aportes históricos, no solo del mes. `available_money` = ingresos − gastos −
-aportes del mes. `net_balance` = ingresos − gastos (no resta ahorro). El periodo
+`savings_total` = aportes del mes a metas y al fondo principal.
+`savings_accumulated` = suma de todos los aportes históricos, no solo del mes.
+`available_money` = ingresos − gastos − aportes del mes. `net_balance` =
+ingresos − gastos (no resta ahorro). El saldo del fondo se consulta en
+`GET /savings-fund/`; no se reconstruye desde el Dashboard. El periodo
 es el mes calendario completo y usa los mismos límites y fórmulas que Reportes.
 
 Si no hay ingresos, las tres secciones devuelven `actual_percent = 0`,
@@ -1405,6 +1597,7 @@ sentidos.
 | `ahorrado` | `saved_amount` (calculado) |
 | `fechaLimite` | `deadline` |
 | `aportes` | endpoint de contribuciones / movimientos |
+| `fondo`, `saldoFondo` | `savings_fund` / `balance` |
 | `estado: "en-progreso"` | `status: "in_progress"` |
 | `estado: "completada"` | `status: "completed"` |
 | `estado: "vencida"` | `status: "expired"` |

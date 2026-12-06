@@ -1,8 +1,12 @@
-"""SavingsGoal model (database-design.md §4.5).
+"""Savings models (database-design.md §4.5).
 
-Only ``target_amount``, ``deadline`` and ``archived_at`` are persisted. The
-saved amount, remaining amount, progress and status are always derived from the
-goal's ``savings_transfer`` movements, so they can never go out of sync.
+``SavingsGoal`` persists only ``target_amount``, ``deadline`` and
+``archived_at``. The saved amount, remaining amount, progress and status are
+always derived from the goal's ``savings_transfer`` movements, so they can never
+go out of sync.
+
+``SavingsFund`` is the user's principal savings fund: a single, goal-less
+container whose balance is also derived from ``savings_transfer`` movements.
 """
 
 from django.db import models
@@ -10,6 +14,8 @@ from django.db.models import Q
 from django.db.models.functions import Lower
 
 from apps.common.models import BaseModel
+
+FUND_NAME = "Fondo principal de ahorro"
 
 
 class SavingsGoal(BaseModel):
@@ -57,3 +63,25 @@ class SavingsGoal(BaseModel):
     @property
     def is_archived(self) -> bool:
         return self.archived_at is not None
+
+
+class SavingsFund(BaseModel):
+    """Principal savings fund: one per user, without target or deadline.
+
+    The fund has no stored balance. It is the sum of its ``savings_transfer``
+    movements, which keeps ``Movement`` as the single financial source of truth.
+    """
+
+    user = models.OneToOneField(
+        "users.User",
+        on_delete=models.PROTECT,
+        related_name="savings_fund",
+    )
+
+    class Meta:
+        db_table = "savings_savingsfund"
+        verbose_name = "fondo principal de ahorro"
+        verbose_name_plural = "fondos principales de ahorro"
+
+    def __str__(self) -> str:
+        return f"{FUND_NAME} de {self.user_id}"

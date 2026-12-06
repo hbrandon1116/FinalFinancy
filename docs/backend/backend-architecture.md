@@ -1,15 +1,12 @@
 # Arquitectura del backend — FinalFinancy
 
-> Estado: **arquitectura vigente del MVP; implementación por fases en curso**.
-> La base técnica (proyecto Django, settings por entorno, `User`, modelos base y
-> manejador global de errores) está implementada. La fase 1 de autenticación
-> (login, refresh rotativo, logout, CSRF, perfil y gestión de cuenta) está
-> implementada en código y cubierta por 20 pruebas HTTP reales; además siguen
-> pasando las 29 pruebas no-DB existentes. Las entidades financieras y los
-> endpoints de negocio todavía no existen. La migración inicial de `users` está
-> generada pero no aplicada. Las pruebas HTTP se ejecutaron con una base SQLite
-> efímera ante la ausencia de PostgreSQL local; la validación PostgreSQL sigue
-> pendiente y no se declara la fase 1 cerrada.
+> Estado: **arquitectura vigente del MVP; implementada y validada en PostgreSQL**.
+> La autenticación, los modelos financieros (categorías, movimientos,
+> presupuestos, metas, fondo principal e idempotencia) y los endpoints están
+> implementados. La suite del backend (179 pruebas) se ejecutó contra un
+> PostgreSQL 15 efímero, incluidas las constraints y transacciones; el frontend
+> pasa `lint` y `build`. Las migraciones están generadas y validadas en pruebas;
+> su aplicación en Supabase es un paso operativo pendiente.
 > Documentos relacionados: [diseño de base de datos](./database-design.md),
 > [contrato de API](./api-contract.md) y [reglas de negocio](./business-rules.md).
 > Las decisiones de esos documentos son la referencia canónica.
@@ -19,42 +16,37 @@
 | Elemento | Estado actual |
 | --- | --- |
 | `Backend/` | Proyecto Django 5.2 + Django REST Framework existente, con `manage.py`, settings separados (`base`, `dev`, `test`, `prod`), dependencias fijadas y estructura por apps. |
-| Modelos implementados | `users.User` y los modelos abstractos `UUIDModel`, `TimeStampedModel` y `BaseModel`. No existen modelos financieros concretos. |
-| Migraciones | `users/0001_initial.py` está generada, pero no se aplicó. Las demás carpetas `migrations/` solo contienen `__init__.py`; por tanto, las tablas descritas en el diseño no están creadas por este repositorio. |
-| `full_name` | La restricción `users_user_full_name_valid` está declarada en el modelo `User` y fue incluida en la migración inicial; todavía no está aplicada físicamente en PostgreSQL porque la migración no se ha ejecutado. |
-| Autenticación | Login, refresh rotativo, logout, CSRF explícito, perfil y gestión de cuenta implementados con cookies `HttpOnly` y blacklist. El registro completo sigue deshabilitado hasta la fase 2 por la dependencia de categorías predeterminadas. |
-| API | `config/urls.py` monta `/api/v1/`. La fase 1 publica `/auth/login/`, `/auth/refresh/`, `/auth/logout/`, `/auth/csrf/` y `/users/me/*`; `/auth/register/` y los endpoints financieros no están publicados. |
+| Modelos implementados | `users.User`, `Category`, `Movement`, `Budget`, `SavingsGoal`, `SavingsFund`, `IdempotencyRecord` y los modelos abstractos `UUIDModel`, `TimeStampedModel` y `BaseModel`. |
+| Migraciones | Todas las migraciones iniciales están generadas, más `savings/0002_savingsfund` y `movements/0002_movement_savings_fund`. Se aplicaron y validaron en PostgreSQL 15 efímero; no se aplicaron a Supabase desde este repositorio. |
+| `full_name` | La restricción `users_user_full_name_valid` está declarada, incluida en la migración y validada en PostgreSQL de pruebas. |
+| Autenticación | Login, refresh rotativo, logout, CSRF explícito, registro, perfil y gestión de cuenta implementados con cookies `HttpOnly` y blacklist. |
+| API | `config/urls.py` monta `/api/v1/` y publica los 38 endpoints del contrato: autenticación, perfil, categorías, movimientos, presupuestos, metas, fondo principal, dashboard y reportes. |
 | Errores | `apps/common/exception_handler.py` está implementado y normaliza los errores; conserva los códigos de contrato declarados por las excepciones. |
-| Tests | 20 pruebas HTTP de autenticación, perfil y cuenta (`APIClient`, `enforce_csrf_checks=True`) ejecutadas con SQLite efímero; 29 pruebas no-DB existentes siguen pasando. La validación de constraints y migraciones en PostgreSQL está pendiente. |
-| Frontend | React 19 + Vite 8 + React Router 7. |
+| Tests | 179 pruebas del backend ejecutadas con PostgreSQL 15 efímero, incluidas las pruebas de API con `APIClient` y las 17 del fondo principal. Frontend con `npm run lint` y `npm run build` correctos. |
+| Frontend | React 19 + Vite 8 + React Router 7, conectado a la API. |
 | Módulos UI | Login, Registro, Dashboard, Movimientos, Presupuestos, Ahorro, Reportes y Ajustes. |
-| Estado del frontend | Contextos en memoria (`MovimientosContext`, `PresupuestosContext`, `AhorroContext`). |
-| Datos | `src/data/mockData.js` con movimientos, categorías, presupuestos y metas simuladas. |
-| Comunicación | `src/services/api.js` es un placeholder; `request()` lanza «API no conectada». |
-| URL base actual | `http://localhost:8000/api` (sin versión). |
-| Autenticación del frontend | Formularios simulados; no hay JWT ni protección de rutas. |
+| Estado del frontend | Contextos conectados a la API (`MovimientosContext`, `PresupuestosContext`, `AhorroContext`) con una capa de adaptadores. |
+| Datos | Sin datos mock para los flujos principales: se consumen los recursos del backend. |
+| Comunicación | `src/services/api.js` implementa JWT en memoria, refresh por cookie, CSRF, reintento 401 e `Idempotency-Key`. |
+| URL base actual | `http://localhost:8000/api/v1` por defecto (`VITE_API_URL`). |
+| Autenticación del frontend | Login/registro reales, access token en memoria y recuperación de sesión con refresh cookie. |
 | Documentación existente | `Frontend/docs/documentacion-sprints.md` (sprints del frontend). |
-| Ahorro en el frontend | Los aportes viven dentro de `meta.aportes`; no son movimientos ni afectan gastos. |
+| Ahorro en el frontend | Metas y fondo principal tienen UI separada; ambos consumen movimientos `savings_transfer` del backend. |
 
-Hallazgos relevantes para la integración:
+Integración frontend/backend resultante:
 
-1. El frontend calcula gastos sumando `tipo === 'gasto'`; los aportes a metas están
-   fuera de esa lista. La API debe conservar esa semántica: `savings_transfer` no
-   es gasto.
-2. El Dashboard muestra `balance = ingresos - gastos`, pero el dinero disponible
-   real debe restar también los aportes a ahorro. La integración deberá consumir
-   `available_money` del backend y no recalcularlo.
-3. Los IDs mock son números (`Date.now()`); la API usa UUID, por lo que las claves
-   de React y las comparaciones deben migrar a string/UUID.
-4. El frontend usa nombres en español (`monto`, `categoria`, `mes`, `objetivo`);
-   la API usa `snake_case` en inglés. La adaptación se hará en
-   `services/api.js`/capa de datos, no cambiando el contrato.
-5. La URL base definitiva es `/api/v1`; `VITE_API_URL` deberá actualizarse en la
-   fase de integración.
-6. El refresh token no se guardará en `localStorage`: se usará cookie `HttpOnly`
-   + CSRF, con access token solo en memoria.
-7. El frontend actual trunca el mes en Reportes; el backend oficial usa meses
-   calendario completos, así que la integración deberá corregir ese límite.
+1. El frontend distingue gastos de transferencias de ahorro; la API conserva esa
+   semántica: `savings_transfer` no es gasto, tanto para metas como para el fondo.
+2. El Dashboard consume `available_money` del backend, que resta los aportes a
+   metas y al fondo; no recalcula el disponible a partir de una página.
+3. Los IDs son UUID en todos los recursos y las claves de React usan string.
+4. Los nombres en español se traducen en `services/adapters.js`; el contrato
+   mantiene `snake_case` en inglés.
+5. La URL base es `/api/v1` mediante `VITE_API_URL`.
+6. El refresh token viaja en cookie `HttpOnly` + CSRF; el access token vive solo
+   en memoria.
+7. Reportes y Dashboard usan meses calendario completos, no el mes truncado a
+   hoy.
 
 ### 1.1 Clasificación del estado
 
@@ -71,29 +63,26 @@ Hallazgos relevantes para la integración:
 - Autenticación completa por JWT en cookie: emisión, rotación, revocación,
   logout, CSRF explícito y vistas de autenticación.
 - Endpoints de perfil, cambio de contraseña, desactivación y anonimización.
-- Suite de 29 pruebas no-DB para modelo de usuario, modelos base, configuración
-  y errores; más 20 pruebas HTTP de autenticación, perfil y cuenta.
-
-**Preparado, pero todavía no implementado**
-
-- Registro completo con categorías predeterminadas; depende de la fase 2.
-- Endpoints y serializers de categorías, movimientos, presupuestos, metas,
-  aportes, dashboard y reportes.
-- Servicios y selectores de negocio, reglas financieras y pruebas con base de
-  datos.
-- Idempotencia transaccional y modelo `IdempotencyRecord`.
-- Modelos financieros `Category`, `SavingsGoal`, `Movement` y `Budget`.
-- Migraciones. La migración inicial de `users` ya está generada y debe aplicarse
-  al iniciar la fase 1; cada fase que cambie el esquema debe incluir la suya.
+- Registro completo con categorías predeterminadas y aceptación de términos.
+- CRUD de categorías, movimientos, presupuestos y metas; archivado de metas.
+- Fondo principal de ahorro: modelo, endpoints de consulta/inicialización y
+  aportes, con saldo derivado de `Movement`.
+- Aportes a metas y al fondo con `Idempotency-Key`, transacción atómica y
+  respuesta reproducible.
+- Dashboard y reportes con agregaciones SQL, meses calendario completos y regla
+  50/30/20.
+- Migraciones de todas las apps, incluidas las dos migraciones `0002` del fondo.
+- Suite de 179 pruebas ejecutada con PostgreSQL 15 efímero, incluidas las
+  constraints, transacciones, idempotencia y 17 pruebas del fondo.
 
 **Pendiente de verificación operativa**
 
-- Aplicar la migración inicial de `users` y las migraciones posteriores en
-  PostgreSQL/Supabase.
+- Aplicar las migraciones en PostgreSQL/Supabase y verificar el esquema
+  resultante.
 - Verificar las variables de producción en Render y los orígenes exactos de
   CORS/CSRF antes del despliegue.
-- Ejecutar pruebas con base de datos real para constraints, transacciones e
-  idempotencia.
+- Repetir la suite contra el PostgreSQL de producción/staging si se requiere una
+  validación adicional a la del PostgreSQL efímero.
 
 ## 2. Objetivos y no objetivos
 
@@ -109,18 +98,18 @@ Hallazgos relevantes para la integración:
 - Contrato JSON estable y documentado para conectar el frontend.
 - Camino de implementación por fases, con tests de las reglas críticas.
 
-### No objetivos de esta actualización documental
+### No objetivos de esta arquitectura
 
-- Implementar los modelos financieros o generar migraciones.
-- Modificar código Python, rutas o reglas financieras.
-- Modificar el frontend o conectar la API real.
-- Conectar, migrar o modificar Supabase.
-- Diseñar el despliegue definitivo.
-- Implementar funcionalidades fuera del MVP: retiros de ahorro, cuentas
-  bancarias, saldos iniciales, cambio de correo, recuperación/verificación de
-  contraseña o correo, exportación de reportes e integraciones bancarias
-  externas. Pueden mencionarse como mejoras futuras, no como funcionalidad
-  existente.
+- Cambiar el contrato de autenticación JWT/cookies/CSRF ya implementado.
+- Añadir una tabla separada para aportes: `Movement` sigue siendo la única fuente
+  de verdad.
+- Diseñar el despliegue definitivo ni aplicar migraciones a Supabase desde este
+  repositorio.
+- Implementar funcionalidades fuera del MVP: retiros de ahorro (incluido el
+  fondo), cuentas bancarias, saldos iniciales, cambio de correo,
+  recuperación/verificación de contraseña o correo, exportación de reportes e
+  integraciones bancarias externas. Pueden mencionarse como mejoras futuras, no
+  como funcionalidad existente.
 
 ## 3. Arquitectura de alto nivel
 
@@ -165,13 +154,13 @@ flowchart LR
 | Lenguaje | Python 3.12+ | Instalado y verificado en el entorno local (3.14.3). |
 | Framework | Django 5.2 LTS (`5.2.19`) | Instalado y configurado. |
 | API | Django REST Framework `3.18.3` | Instalado y configurado. |
-| Autenticación | `djangorestframework-simplejwt` `5.5.1` + blacklist | Instalado; settings y endpoints de fase 1 implementados; validación PostgreSQL pendiente. |
+| Autenticación | `djangorestframework-simplejwt` `5.5.1` + blacklist | Instalado; settings y endpoints implementados, validados en PostgreSQL de pruebas. |
 | Driver PostgreSQL | `psycopg[binary]` `3.3.9` | Instalado. |
-| Base de datos | PostgreSQL 15+; Supabase como destino de despliegue | Configurada por `DATABASE_URL`; migración inicial de `users` generada, sin migraciones ejecutadas desde este repositorio. |
+| Base de datos | PostgreSQL 15+; Supabase como destino de despliegue | Configurada por `DATABASE_URL`; migraciones generadas y validadas en PostgreSQL 15 efímero; aplicación en Supabase pendiente. |
 | CORS | `django-cors-headers` `4.9.0` | Instalado y configurado. |
 | Servidor WSGI | Gunicorn `25.1.0` | Instalado para producción. |
 | OpenAPI | `drf-spectacular` (opcional) | No instalado. |
-| Tests | Runner de Django (`SimpleTestCase`/`TestCase` + `APIClient`) | 29 pruebas no-DB + 20 pruebas HTTP de fase 1; PostgreSQL pendiente. |
+| Tests | Runner de Django (`SimpleTestCase`/`TestCase` + `APIClient`) | 179 pruebas ejecutadas con PostgreSQL 15 efímero, incluidas constraints, transacciones, idempotencia y fondo principal. |
 | Lint/formato | Ruff (opcional) | No instalado. |
 
 Las dependencias están fijadas en `Backend/requirements.txt`. Las decisiones de
@@ -202,74 +191,74 @@ Backend/
 │   ├── __init__.py
 │   ├── common/
 │   │   ├── models.py             # UUIDModel, TimeStampedModel, BaseModel (abstractos)
-│   │   ├── exceptions.py         # errores de dominio (scaffolding)
-│   │   ├── exception_handler.py  # JSON de error uniforme (implementado)
-│   │   ├── idempotency.py        # replay/conflicto de Idempotency-Key (fase 4)
-│   │   ├── pagination.py          # paginación estándar implementada
-│   │   ├── permissions.py        # IsOwner / scoping (scaffolding)
-│   │   ├── mixins.py             # UserScopedQuerySetMixin (scaffolding)
-│   │   ├── validators.py         # montos, periodos, fechas (scaffolding)
+│   │   ├── exceptions.py         # errores de dominio implementados
+│   │   ├── exception_handler.py  # JSON de error uniforme
+│   │   ├── idempotency.py        # replay/conflicto de Idempotency-Key
+│   │   ├── pagination.py         # paginación estándar
+│   │   ├── permissions.py        # permisos de cuenta activa
+│   │   ├── mixins.py             # mixins de listados
+│   │   ├── validators.py         # montos, periodos, fechas
 │   │   └── tests/
 │   ├── users/
-│   │   ├── models.py             # User personalizado (implementado)
-│   │   ├── managers.py           # UserManager (implementado)
-│   │   ├── serializers.py        # scaffolding
-│   │   ├── views.py              # scaffolding
-│   │   ├── urls.py               # urlpatterns vacío
-│   │   ├── services.py           # scaffolding; fase 1-2
-│   │   ├── tokens.py             # scaffolding; fase 1-2
-│   │   ├── migrations/           # 0001_initial.py generada; sin aplicar
+│   │   ├── models.py             # User personalizado
+│   │   ├── managers.py           # UserManager
+│   │   ├── serializers.py        # serializers de auth/perfil
+│   │   ├── views.py              # auth, perfil y cuenta
+│   │   ├── urls.py               # rutas /auth y /users
+│   │   ├── services.py           # registro, contraseña y baja
+│   │   ├── tokens.py             # cookies y JWT
+│   │   ├── migrations/           # 0001_initial.py
 │   │   └── tests/
 │   ├── categories/
-│   │   ├── models.py             # scaffolding; fase 2
+│   │   ├── models.py             # Category
 │   │   ├── serializers.py
 │   │   ├── views.py
 │   │   ├── urls.py
 │   │   ├── services.py
-│   │   ├── migrations/           # solo __init__.py; ninguna migración
+│   │   ├── migrations/           # 0001_initial.py
 │   │   └── tests/
 │   ├── movements/
-│   │   ├── models.py             # scaffolding; fase 4
+│   │   ├── models.py             # Movement (FK de meta/fondo y shape CHECK)
 │   │   ├── serializers.py
 │   │   ├── views.py
-│   │   ├── urls.py               # urlpatterns vacío
-│   │   ├── services.py           # crear/editar/borrar movimientos
+│   │   ├── urls.py
+│   │   ├── services.py           # persist_movement y creación/edición
 │   │   ├── selectors.py          # listados y totales
-│   │   ├── migrations/           # solo __init__.py; ninguna migración
+│   │   ├── migrations/           # 0001_initial.py y 0002_movement_savings_fund.py
 │   │   └── tests/
 │   ├── budgets/
-│   │   ├── models.py             # scaffolding; fase 5
+│   │   ├── models.py             # Budget
 │   │   ├── serializers.py
 │   │   ├── views.py
-│   │   ├── urls.py               # urlpatterns vacío
+│   │   ├── urls.py
 │   │   ├── services.py
 │   │   ├── selectors.py          # consumo y resumen
-│   │   ├── migrations/           # solo __init__.py; ninguna migración
+│   │   ├── migrations/           # 0001_initial.py
 │   │   └── tests/
 │   ├── savings/
-│   │   ├── models.py             # scaffolding; fase 3
+│   │   ├── models.py             # SavingsGoal y SavingsFund
 │   │   ├── serializers.py
-│   │   ├── views.py
-│   │   ├── urls.py               # urlpatterns vacío
-│   │   ├── services.py           # metas y aportes
-│   │   ├── selectors.py          # progreso y resumen
-│   │   ├── migrations/           # solo __init__.py; ninguna migración
+│   │   ├── views.py              # metas, aportes y fondo
+│   │   ├── urls.py
+│   │   ├── services.py           # metas, aportes e inicialización del fondo
+│   │   ├── selectors.py          # progreso, resumen y saldo del fondo
+│   │   ├── migrations/           # 0001_initial.py y 0002_savingsfund.py
 │   │   └── tests/
 │   └── analytics/
 │       ├── models.py             # sin modelos
 │       ├── views.py              # dashboard y reportes (solo lectura)
-│       ├── urls.py               # urlpatterns vacío
+│       ├── urls.py
 │       ├── serializers.py        # forma de salida
 │       ├── selectors.py          # agregaciones por rango
 │       └── tests/
 └── (la documentación oficial vive en /docs/backend, fuera de Backend/)
 ```
 
-Los módulos con «scaffolding» contienen docstrings y firmas mínimas, no lógica
-de negocio. Solo `users/migrations/` contiene una migración inicial; las demás
-carpetas tienen únicamente el `__init__.py` que las marca como paquete. Como la
-migración no se ha aplicado, ninguna tabla del diseño existe todavía en
-PostgreSQL.
+Los módulos implementan la lógica de negocio; no quedan scaffolds de las fases
+financieras. Todas las apps financieras tienen migración inicial y las dos
+migraciones `0002` añaden el fondo. Las migraciones se aplicaron en PostgreSQL
+15 efímero durante las pruebas; su aplicación a Supabase sigue el procedimiento
+operativo.
 
 ### 5.1 Responsabilidad de cada app
 
@@ -279,7 +268,7 @@ PostgreSQL.
 | `categories` | Catálogo privado, categorías predeterminadas y clasificación 50/30/20. | `Category` |
 | `movements` | Registro financiero y persistencia común de ingresos, gastos y transferencias; la creación de aportes se orquesta desde `savings`. | `Movement` |
 | `budgets` | Límites mensuales y consumo. | `Budget` |
-| `savings` | Metas y aportes (orquesta `Movement`). | `SavingsGoal` |
+| `savings` | Metas, fondo principal y aportes (orquesta `Movement`). | `SavingsGoal`, `SavingsFund` |
 | `analytics` | Dashboard y reportes; sin escritura. | Ninguno |
 | `common` | Base abstracta, idempotencia, permisos, paginación, errores y validadores. | `IdempotencyRecord` |
 
@@ -298,17 +287,18 @@ analytics                     -> todos los modelos anteriores (solo lectura)
 
 La dependencia no es simétrica entre modelos y servicios:
 
-- **Modelos:** `Movement` referencia `Category` y `SavingsGoal`; `Budget`
-  referencia `Category`; `SavingsGoal` referencia `User`. Por eso `movements`
-  depende de modelos de `categories`/`savings`, y `budgets` depende de
-  `categories`. `IdempotencyRecord` depende solo de `User`; no tiene FK a
-  `Movement`.
+- **Modelos:** `Movement` referencia `Category`, `SavingsGoal` y `SavingsFund`;
+  `Budget` referencia `Category`; `SavingsGoal` y `SavingsFund` referencian
+  `User`. Por eso `movements` depende de modelos de `categories`/`savings`, y
+  `budgets` depende de `categories`. `IdempotencyRecord` depende solo de `User`;
+  no tiene FK a `Movement`.
 - **Servicios:** `savings.services` llama a `movements.services` para persistir
-  el aporte. `movements.services` **no** importa `savings.services`.
+  los aportes a metas y al fondo. `movements.services` **no** importa
+  `savings.services`.
 - El ciclo se rompe con referencias por string (`"savings.SavingsGoal"`,
-  `"categories.Category"`) y con llamadas internas dentro del servicio de
-  movimientos. No se importan modelos de `savings` en el nivel superior de
-  `movements.models`.
+  `"savings.SavingsFund"`, `"categories.Category"`) y con llamadas internas
+  dentro del servicio de movimientos. No se importan modelos de `savings` en el
+  nivel superior de `movements.models`.
 - `analytics` solo importa modelos y selectores; nunca es importado por las apps
   de escritura.
 
@@ -318,16 +308,16 @@ La dependencia no es simétrica entre modelos y servicios:
 | --- | --- | --- | --- |
 | 1 | `User` + modelos base | Ninguna; los bases son abstractos y no crean tablas. | Primera migración de `users`; debe existir antes de cualquier tabla financiera. |
 | 2 | `Category` | `User`. | Migración de `categories` posterior a `users`. |
-| 3 | `SavingsGoal` | `User`. | Migración de `savings` posterior a `users`. |
-| 4 | `Movement` + `IdempotencyRecord` | `Category`, `SavingsGoal` y `User`; la idempotencia se apoya en `User` y se usa en la misma transacción que `Movement`. | Migraciones de `movements` y `common`, después de categorías y metas. |
-| 5 | `Budget` | `Category` para el esquema; `Movement` para calcular consumo. Aunque no tiene FK a `Movement`, se implementa después para probar sus selectores y totales. | Migración de `budgets` posterior a `categories`. |
-| 6 | Aportes a metas | `Movement` y `SavingsGoal`. No crea una tabla de aportes. | Normalmente no requiere migración nueva; solo si se añaden índices o constraints. |
-| 7 | Analítica, dashboard y reportes | Todos los modelos anteriores. No crea modelos. | Sin migración. |
+| 3 | `SavingsGoal` | `User`. | `savings/0001_initial.py`. |
+| 4 | `SavingsFund` | `User`. | `savings/0002_savingsfund.py`. |
+| 5 | `Movement` + `IdempotencyRecord` | `Category`, `SavingsGoal`, `SavingsFund` y `User`; la idempotencia se apoya en `User` y se usa en la misma transacción que `Movement`. | `movements/0001`, `movements/0002_movement_savings_fund` y `common/0001`. |
+| 6 | `Budget` | `Category` para el esquema; `Movement` para calcular consumo. Aunque no tiene FK a `Movement`, se implementa después para probar sus selectores y totales. | `budgets/0001_initial.py`. |
+| 7 | Aportes a metas y al fondo | `Movement`, `SavingsGoal` y `SavingsFund`. No crea una tabla de aportes. | Sin migración adicional: la FK ya está en `movements/0002`. |
+| 8 | Analítica, dashboard y reportes | Todos los modelos anteriores. No crea modelos. | Sin migración. |
 
-La autenticación JWT/cookies/CSRF es transversal a las fases 1–7: debe estar
-operativa antes de exponer endpoints financieros. Sus settings ya existen, pero
-las vistas y las cookies todavía no. El registro que crea categorías
-predeterminadas se cierra cuando `Category` existe (fase 2).
+La autenticación JWT/cookies/CSRF es transversal a todos los recursos y está
+implementada y probada. El registro con categorías predeterminadas está
+habilitado y crea el catálogo en la misma transacción.
 
 ## 6. Servicios y selectores
 
@@ -339,16 +329,18 @@ predeterminadas se cierra cuando `Category` existe (fase 2).
 | `users.services.change_password` | Verifica contraseña actual y guarda el hash. | Sí. |
 | `users.services.deactivate_account` | Desactiva, revoca refresh tokens y conserva datos. | Sí. |
 | `users.services.anonymize_account` | Anonimiza identidad y conserva la fila propietaria y la historia. | Sí. |
-| `common.idempotency.execute` | Reproduce una respuesta confirmada o ejecuta el callback de creación y persiste movimiento + respuesta en la misma transacción. | Sí. |
+| `common.idempotency.run_idempotent` | Reproduce una respuesta confirmada o ejecuta el callback de creación y persiste movimiento + respuesta en la misma transacción. | Sí. |
 | `categories.services.create_category` | Valida nombre/tipo y captura duplicados. | Sí. |
 | `movements.services.persist_movement` | Servicio común interno: valida forma, resuelve relaciones y persiste el `Movement`; no se expone por HTTP. | Participa en la transacción del llamador. |
 | `movements.services.create_income_expense` | Crea `income` o `expense` y rechaza `savings_transfer`; es el servicio del endpoint `POST /movements/`. | Sí. |
-| `movements.services.create_savings_transfer` | Crea un `savings_transfer` con meta activa y sin categoría; solo lo llama `savings.services`. | Sí. |
+| `movements.services.create_savings_transfer` | Crea un `savings_transfer` con exactamente una meta activa o el fondo, sin categoría; solo lo llama `savings.services`. | Sí. |
 | `movements.services.update_movement` | Edita campos permitidos sin cambiar el tipo. | Sí. |
 | `movements.services.delete_movement` | Elimina y deja que los agregados se recalculen. | Sí. |
 | `budgets.services.create_budget` | Valida categoría de gasto, periodo y duplicado. | Sí. |
 | `savings.services.create_goal` | Crea meta y valida unicidad activa. | Sí. |
-| `savings.services.add_contribution` | Orquesta el aporte: valida la meta y llama a `movements.services.create_savings_transfer` con la clave de idempotencia. | Sí. |
+| `savings.services.contribute` | Orquesta el aporte a una meta: valida que no esté archivada y llama a `movements.services.create_savings_transfer`. | Sí. |
+| `savings.services.initialize_fund` | Crea el fondo único del usuario de forma idempotente; si hay carrera, relee el confirmado. | Sí. |
+| `savings.services.contribute_to_fund` | Inicializa el fondo si hace falta y crea el `savings_transfer` al fondo. | Sí. |
 | `savings.services.archive_goal` | Archiva sin borrar movimientos. | Sí. |
 
 Los servicios reciben siempre `user` como argumento, nunca toman un `user_id` del
@@ -356,16 +348,19 @@ payload. Las creaciones financieras reciben además `idempotency_key`; el servic
 de idempotencia verifica la propiedad del registro y que el fingerprint coincida.
 Devuelven instancias de modelo o lanzan errores de dominio.
 
-**Estado:** esta tabla es el contrato de diseño de los servicios; ninguno está
-implementado todavía. Los módulos actuales son scaffolding sin lógica de negocio.
+**Estado:** los servicios están implementados y cubiertos por pruebas de API y de
+base de datos. `initialize_fund` arbitra la creación concurrente con
+`UNIQUE (user_id)` y `contribute_to_fund` garantiza que el fondo exista antes de
+crear el movimiento.
 
 ### 6.2 Selectores de lectura
 
 | Selector | Devuelve | Uso |
 | --- | --- | --- |
-| `movements.selectors.movement_totals` | Ingresos, gastos, ahorro, balance y disponible. | Listado y dashboard. |
+| `movements.selectors.aggregate_totals` / `savings_accumulated` | Ingresos, gastos, ahorro, balance y disponible; ahorro histórico. | Listado y dashboard. |
 | `budgets.selectors.budget_consumption` | Gasto por presupuesto, restante, porcentaje y estado. | Presupuestos. |
-| `savings.selectors.goal_progress` | Ahorrado, restante, porcentaje, estado y nº de aportes. | Metas y reportes. |
+| `savings.selectors.goals_queryset` / `goal_summary` | Ahorrado, restante, porcentaje, estado y nº de aportes. | Metas y reportes. |
+| `savings.selectors.funds_queryset` / `get_fund` | Saldo, nº de aportes y última fecha de aporte del fondo. | Fondo principal. |
 | `analytics.selectors.dashboard_summary` | Resumen mensual completo + recientes. | Dashboard. |
 | `analytics.selectors.report_overview` | Serie mensual, categorías, evolución y regla 50/30/20. | Reportes. |
 
@@ -379,7 +374,7 @@ tests.
 | Nivel | Qué valida |
 | --- | --- |
 | Serializer | Tipos, campos obligatorios, importes > 0, longitudes, formato de fecha/periodo, UUID válidos. |
-| Servicio | Propiedad de categoría/meta, coherencia de tipo, meta activa, duplicados de negocio, reglas de edición. |
+| Servicio | Propiedad de categoría/meta/fondo, coherencia de tipo, meta activa, destino único de la transferencia, duplicados de negocio, reglas de edición. |
 | PostgreSQL | PK, FK, `CHECK` de forma, importes, periodos, unicidad, `PROTECT`. |
 
 Las constraints de base de datos no reemplazan la validación de API: la base
@@ -436,7 +431,9 @@ conflicto y la operación se completa. No se promete un 409 de «procesamiento e
 curso». El `SELECT ... FOR UPDATE` evita que la meta se
 archive entre la validación y la inserción; el archivado compite por la misma
 fila. El flujo de `POST /movements/` es equivalente, con callback
-`create_income_expense` y sin validación de meta.
+`create_income_expense` y sin validación de meta. El flujo de
+`POST /savings-fund/contributions/` es análogo: inicializa el fondo si no existe
+y crea el `Movement` con `savings_fund`, sin meta ni categoría.
 
 ### 7.2 Lectura (ejemplo: Dashboard)
 
@@ -456,7 +453,7 @@ fila. El flujo de `POST /movements/` es equivalente, con callback
 | `/categories/*` | `categories` |
 | `/movements/*` | `movements` + `common.idempotency`; `POST` solo `income`/`expense` |
 | `/budgets/*` | `budgets` |
-| `/savings-goals/*` | `savings` + `movements` + `common.idempotency`; los aportes son el único canal de `savings_transfer` |
+| `/savings-goals/*`, `/savings-fund/*` | `savings` + `movements` + `common.idempotency`; estos endpoints de aportes son los canales de `savings_transfer` |
 | `/dashboard/*`, `/reports/*` | `analytics` |
 
 ## 8. Configuración Django actual
@@ -602,7 +599,10 @@ un valor o no cumple el formato; los valores no se registran en logs.
   ```python
   get_object_or_404(Category, id=category_id, user=request.user)
   get_object_or_404(SavingsGoal, id=goal_id, user=request.user)
+  SavingsFund.objects.get_or_create(user=request.user)
   ```
+- El fondo nunca se busca por un ID enviado por el cliente: es siempre el fondo
+  del usuario autenticado.
 - Se prohíbe usar `Model.objects.get(id=...)` sin el filtro de usuario en
   cualquier vista o servicio de negocio.
 - Tests obligatorios de IDOR: usuario A intenta leer, editar, borrar y aportar a
@@ -614,7 +614,8 @@ un valor o no cumple el formato; los valores no se registran en logs.
   `> 0`; rechazar `NaN`, `Infinity`, negativos y más de 2 decimales.
 - `Category.kind` contra `Movement.movement_type`.
 - `Category.kind = expense` para presupuestos.
-- Meta del mismo usuario y no archivada.
+- Meta del mismo usuario y no archivada; fondo siempre del usuario autenticado.
+- Exactamente un destino de ahorro por transferencia (meta o fondo).
 - Periodo `YYYY-MM` válido; rango de reportes `to >= from`; presets mensuales
   calculados como meses calendario completos.
 - Descripciones con longitud y `TRIM`; `SavingsGoal.description` máximo 2000.
@@ -675,8 +676,8 @@ El `exception_handler` global ya está implementado en
   trace ni mensaje interno en la respuesta.
 
 Los códigos declarados por una excepción (`code=` o `default_code`) tienen
-prioridad sobre el mapeo genérico por tipo. El handler está cubierto por 8
-pruebas; los errores de endpoint reales se añadirán en las fases de negocio.
+prioridad sobre el mapeo genérico por tipo. El handler está cubierto por pruebas
+propias y por los casos de error de los endpoints financieros.
 
 Los endpoints de autenticación también usan este formato, no el `detail` por
 defecto de SimpleJWT.
@@ -685,14 +686,14 @@ defecto de SimpleJWT.
 
 1. **Agregar en PostgreSQL**, no en Python: `Sum`, `Count`, `TruncMonth`,
    `Coalesce`, filtros por rango.
-2. **Evitar N+1** con `select_related("category", "savings_goal")` en listados y
-   `prefetch_related` solo cuando se necesiten colecciones.
+2. **Evitar N+1** con `select_related("category", "savings_goal", "savings_fund")`
+   en listados y `prefetch_related` solo cuando se necesiten colecciones.
 3. **Paginación** en movimientos, presupuestos, metas y aportes.
 4. **Totales del listado** calculados sobre el queryset filtrado completo, no
    sobre la página.
 5. **Índices** definidos en `database-design.md`.
 6. **No cachear** en la primera versión. Si se añade caché, invalidar por
-   usuario y por mutaciones de movimientos, presupuestos y metas.
+   usuario y por mutaciones de movimientos, presupuestos, metas y fondo.
 7. Para reportes grandes, medir `EXPLAIN ANALYZE`; los índices propuestos cubren
    usuario + fecha, usuario + tipo + fecha y usuario + categoría + fecha.
 8. Las consultas de lectura no deben cargar todos los movimientos del usuario
@@ -704,25 +705,24 @@ defecto de SimpleJWT.
 
 ### 11.1 Estado actual
 
-La suite base mantiene **29 pruebas exitosas** con `SimpleTestCase`; no requieren
-base de datos y el runner omite la creación de la base de test. Cubren:
+La suite completa tiene **179 pruebas exitosas**, ejecutadas con PostgreSQL 15
+efímero y `DJANGO_SETTINGS_MODULE=config.settings.test`. Cubren:
 
-- 12 pruebas de `User`: email como login, manager, nombre completo y declaración
-  de la constraint;
-- 8 pruebas del manejador centralizado: 400, 401, 403, 409,
-  `duplicate_resource` y redacción de errores 500;
-- 3 pruebas de los modelos base abstractos;
-- 6 pruebas de configuración: usuario, zona horaria, PostgreSQL, DRF, CORS y
-  SimpleJWT.
+- autenticación, perfil, cuenta, CSRF, cookies, refresh/blacklist y throttling;
+- categorías, movimientos, presupuestos, metas, fondo principal, dashboard y
+  reportes;
+- constraints de forma, unicidad, `PROTECT`, transacciones e idempotencia;
+- **17 pruebas específicas del fondo**: `GET` antes de inicializar, `POST`
+  idempotente (`201`/`200`), un fondo por usuario, aporte como
+  `savings_transfer` sin categoría ni meta, saldo/historial derivados,
+  `available_money` vs `net_balance`, aislamiento de presupuestos y metas,
+  idempotencia/replay/conflicto, autenticación, aislamiento por usuario y
+  coherencia Dashboard/Reportes.
 
-Además hay **20 pruebas HTTP de fase 1** con `APIClient` y
-`enforce_csrf_checks=True` para login, cookies, refresh/rotación, blacklist,
-reuso del refresh anterior, CSRF, logout, perfil, aislamiento, throttling,
-contraseña, desactivación y anonimización. Se ejecutaron contra una base SQLite
-efímera porque PostgreSQL local no está disponible; ese entorno desactiva
-temporalmente los `CHECK` de SQLite para poder probar los endpoints. La
-validación de migraciones, constraints y transacciones contra PostgreSQL sigue
-pendiente y es requisito para cerrar la fase 1.
+El frontend pasa `npm run lint` y `npm run build`. Las pruebas no usan SQLite:
+PostgreSQL es necesario por las constraints con expresiones regulares POSIX.
+`makemigrations --check --dry-run` no detecta cambios pendientes y
+`manage.py check` no reporta problemas.
 
 ### 11.2 Niveles objetivo
 
@@ -745,8 +745,10 @@ pendiente y es requisito para cerrar la fase 1.
   con propietario y datos históricos conservados.
 - Crear ingreso/gasto válidos e inválidos por `POST /movements/`.
 - `POST /movements/` rechaza `savings_transfer` con `400`; los aportes solo se
-  crean por `POST /savings-goals/{id}/contributions/`.
-- La restricción de forma impide transferencia con categoría.
+  crean por `POST /savings-goals/{id}/contributions/` o
+  `POST /savings-fund/contributions/`.
+- La restricción de forma impide transferencia con categoría y exige exactamente
+  una meta o el fondo.
 - `POST /movements/` y aporte sin `Idempotency-Key` fallan; reintento idéntico
   no duplica y reproduce la respuesta; payload distinto devuelve `409
   idempotency_conflict`.
@@ -754,11 +756,15 @@ pendiente y es requisito para cerrar la fase 1.
   una confirma y la otra reproduce la respuesta. Si la ganadora revierte, la
   perdedora puede crear el movimiento; no se prueba ni se espera un 409 de
   «procesamiento en curso».
-- Crear aporte no modifica gastos ni presupuestos; sí modifica disponible y
-  progreso.
+- Crear aporte no modifica gastos ni presupuestos; sí modifica disponible y el
+  progreso de la meta o el saldo del fondo.
+- `GET /savings-fund/` antes de inicializar no crea fila; `POST` es idempotente y
+  el primer aporte inicializa el fondo.
+- El aporte al fondo es `savings_transfer` con `category=NULL`,
+  `savings_goal=NULL` y `savings_fund=fondo`; no afecta metas.
 - `status` de la meta es de solo lectura y se recalcula al crear, editar, aportar
   o eliminar; no se acepta `status` en POST/PATCH.
-- Editar/eliminar aporte recalcula.
+- Editar/eliminar aporte recalcula el progreso de la meta o el saldo del fondo.
 - Presupuesto duplicado devuelve 409.
 - Categoría en uso devuelve 409.
 - Meta archivada rechaza aportes.
@@ -771,23 +777,22 @@ pendiente y es requisito para cerrar la fase 1.
 - Regla 50/30/20 excluye aportes de necesidades/deseos y los incluye en ahorro.
 - Importes serializados con dos decimales.
 
-Estos casos son la cobertura obligatoria de las fases 2–7. Todavía no están
-implementados; no deben documentarse como comportamiento probado hasta que
-existan modelos, migraciones y endpoints reales.
+Estos casos están implementados y cubiertos por la suite. Cualquier cambio futuro
+en las fórmulas o en la forma de `Movement` debe actualizar estas pruebas.
 
-## 12. Estrategia de integración con el frontend
+## 12. Integración con el frontend
 
-El frontend no se modifica en esta etapa. Cuando el backend esté listo:
+La integración está implementada:
 
-1. Implementar `request()` en `Frontend/src/services/api.js`:
+1. `request()` en `Frontend/src/services/api.js` ya soporta:
    - base URL `/api/v1`;
    - `Authorization: Bearer`;
-   - `credentials: "include"` solo para refresh/logout;
+   - `credentials: "include"` para refresh/logout y cookies;
    - lectura de la cookie `csrftoken` y envío de `X-CSRFToken`;
    - refresh automático una vez ante `401`;
    - generación/reutilización de `Idempotency-Key` en creaciones financieras;
    - normalización del error `{error: {...}}`.
-2. Crear un adaptador de datos para mapear:
+2. El adaptador de datos mapea:
    - `full_name` ↔ `name`;
    - `description` ↔ `nombre`/`descripcion`;
    - `amount` string ↔ `valor`/`monto`;
@@ -799,36 +804,33 @@ El frontend no se modifica en esta etapa. Cuando el backend esté listo:
    - `deadline` ↔ `fechaLimite`;
    - `available_money` ↔ `disponible`;
    - estados `in_progress/completed/expired` ↔ `en-progreso/completada/vencida`.
-3. Reemplazar los providers mock por fetching real, manteniendo la misma interfaz
-   de contexto cuando sea posible.
-4. Implementar autenticación y protección de rutas (hoy no existen). El access
-   token vive en memoria; al recargar, se recupera con el refresh cookie.
-5. Consumir `available_money` en el Dashboard, no recalcularlo como
-   ingresos − gastos.
-6. Añadir el tipo `savings_transfer` al adaptador y a la UI solo en la fase de
-   integración. El contrato ya lo soporta.
-7. Resolver la categoría personalizada: crear/reutilizar categoría antes de
-   enviar el movimiento. No se acepta una categoría por nombre en el movimiento.
-8. Actualizar `.env` a `http://localhost:8000/api/v1`.
-9. Configurar CORS con credenciales solo para el origen del frontend y
-   `CSRF_TRUSTED_ORIGINS` correspondiente.
-10. Ajustar los presets de Reportes al mes calendario completo y consumir los
-    agregados del backend.
+3. Los providers mock se reemplazaron por fetching real manteniendo la interfaz
+   de contexto.
+4. Autenticación y protección de rutas implementadas. El access token vive en
+   memoria; al recargar se recupera con la refresh cookie.
+5. El Dashboard consume `available_money`; no lo recalcula como ingresos − gastos.
+6. `savings_transfer` está integrado en el adaptador y en la UI. Metas y fondo
+   principal tienen componentes y acciones separados.
+7. La categoría personalizada se crea/reutiliza antes de enviar el movimiento; no
+   se acepta una categoría por nombre.
+8. `.env` usa `http://localhost:8000/api/v1`.
+9. CORS con credenciales y `CSRF_TRUSTED_ORIGINS` se configuran por entorno.
+10. Reportes consume los agregados del backend y usa meses calendario completos.
 
-### 12.1 Riesgos de integración detectados
+### 12.1 Riesgos de integración y mitigaciones
 
-| Riesgo | Mitigación |
+| Riesgo | Mitigación implementada |
 | --- | --- |
-| Los contextos actuales calculan totales en el cliente | Usar los agregados de la API; no sumar solo la página visible. |
-| El frontend no conoce `savings_transfer` | Adaptador y fase de UI específica; no reutilizar `gastos`. |
-| IDs numéricos vs UUID | Cambiar claves de React y comparaciones a string/UUID. |
-| Operaciones de contexto síncronas (`{ok}` inmediato) | Convertir a async y manejar errores de red en la fase de integración. |
-| Categoría personalizada | Crear categoría primero; no hay endpoint de movimiento por nombre. |
-| Fechas ISO con hora vs `date` | Enviar `YYYY-MM-DD`; no usar `new Date().toISOString()` para la fecha contable. |
-| Reporte de mes actual termina hoy | Cambiar los presets al último día del mes; el backend no trunca. |
-| Refresh en `localStorage` | Usar cookie `HttpOnly` + CSRF; access token solo en memoria. |
-| Doble envío de movimientos | Generar una `Idempotency-Key` por acción y reutilizarla en reintentos. |
-| CORS sin credenciales | Configurar `credentials: "include"` y CORS/CSRF explícitos en desarrollo y producción. |
+| Totales calculados en el cliente | Se consumen los agregados de la API; no se suma solo la página visible. |
+| `savings_transfer` confundido con gasto | Tipo propio en el adaptador y UI; no se reutiliza `gastos`. |
+| IDs numéricos vs UUID | Claves de React y comparaciones en string/UUID. |
+| Operaciones de contexto síncronas | Convertidas a async con manejo de errores de red. |
+| Categoría personalizada | Se crea/reutiliza la categoría primero; no hay endpoint por nombre. |
+| Fechas ISO con hora vs `date` | Se envía `YYYY-MM-DD`; no se usa `toISOString()` para la fecha contable. |
+| Reporte de mes actual truncado | Presets al último día del mes; el backend no trunca. |
+| Refresh en `localStorage` | Cookie `HttpOnly` + CSRF; access token solo en memoria. |
+| Doble envío de movimientos | `Idempotency-Key` por acción, reutilizada en reintentos. |
+| Fondo y meta mezclados | Endpoints, estado y componentes separados; cada aporte tiene un destino único. |
 
 ## 13. Fases de implementación recomendadas
 
@@ -845,31 +847,28 @@ publicar rutas sin autenticación. Cada endpoint protegido debe usar
 `IsAuthenticated`, aislamiento por propietario y las pruebas de 401/403/CSRF
 correspondientes.
 
-| Fase | Entregable | Dependencia y migración | Criterio de aceptación |
-| --- | --- | --- | --- |
-| 0 | Línea base actual: proyecto Django, settings, `User`, modelos base, exception handler y suite no-DB | Ya completada; migración inicial de `users` generada, sin aplicar. | `manage.py check` sin errores; 29 tests exitosos. |
-| 1 | `User` + modelos base + núcleo de autenticación: access token JWT, refresh en cookie `HttpOnly`, logout, rotación/blacklist, CSRF y endpoints de login/refresh/logout/csrf. El registro completo se cierra en la fase 2 junto con el catálogo. | Ninguna dependencia de modelos financieros. Migración inicial de `users`; los modelos abstractos no crean tablas. El registro con categorías depende de `Category` (fase 2). | API implementada y cubierta por pruebas HTTP con SQLite efímero: login, refresh, logout, rotación/blacklist, cookie `HttpOnly`, CSRF y rechazo de accesos no autenticados. **Pendiente para cerrar:** aplicar la migración de `users` y validar constraints/transacciones en PostgreSQL; sin tablas financieras todavía. |
-| 2 | `Category` + catálogo predeterminado + cierre del registro | **Solo después del gate de la fase 1.** Depende de `User`. Migración de `categories` posterior a `users`. El alta de usuario crea el catálogo en la misma transacción. | Autenticación previamente probada; CRUD de categorías, unicidad, propiedad, `PROTECT` y catálogo inicial probados. |
-| 3 | `SavingsGoal` + CRUD y archivado | **Solo después del gate de la fase 1.** Depende de `User`. Migración de `savings` posterior a `users`. | Autenticación previamente probada; meta con progreso derivado, `status` calculado, archivo lógico y unicidad de metas activas; sin aportes todavía. |
-| 4 | `Movement` + `IdempotencyRecord` + ingresos/gastos | **Solo después del gate de la fase 1.** Depende de `Category`, `SavingsGoal` y `User`. Migraciones de `movements` y `common` después de categorías y metas. | Autenticación previamente probada; `POST /movements/` solo crea `income`/`expense`, usa idempotencia y respeta la restricción de forma. El modelo admite transferencias, pero el endpoint de aportes se habilita en la fase 6. |
-| 5 | `Budget` + consumo mensual | **Solo después del gate de la fase 1.** Depende de `Category`; los selectores de consumo dependen de `Movement`. Migración de `budgets` posterior a `categories`. | Autenticación previamente probada; presupuestos únicos por usuario/categoría/mes, estados 80/100 y exclusión de ahorro probados. |
-| 6 | Aportes a metas | **Solo después del gate de la fase 1.** Depende de `Movement` y `SavingsGoal`. No crea tabla de aportes; solo migración si se añaden índices o constraints. | Autenticación previamente probada; único canal `POST /savings-goals/{id}/contributions/`; transferencia sin categoría, idempotente y transaccional; sobreahorro y archivo probados. |
-| 7 | Analítica, Dashboard y Reportes | **Solo después del gate de la fase 1.** Depende de todos los modelos y selectores anteriores. Sin migración. | Autenticación previamente probada; agregados reutilizados, meses calendario completos, 50/30/20 correcta y contrato de reportes probado. |
-| 8 | Endurecimiento final de seguridad, revisión de configuración de producción, despliegue e integración del frontend | Posterior a las fases 1–7. **No implementa autenticación**; presupone el gate de la fase 1 ya completado. No cambia modelos financieros. | Revisión de `prod.py`, cookies `Secure`, CORS/CSRF, HSTS, migraciones de las fases 1–7 aplicadas, despliegue verificado y frontend integrado. OpenAPI si se adopta. |
+| Fase | Entregable | Estado |
+| --- | --- | --- |
+| 0 | Línea base: proyecto Django, settings, `User`, modelos base, exception handler | Completada. |
+| 1 | `User` + autenticación: JWT, refresh en cookie `HttpOnly`, logout, rotación/blacklist, CSRF, perfil y cuenta | Completada y validada en PostgreSQL 15 efímero. |
+| 2 | `Category` + catálogo predeterminado + registro | Completada. |
+| 3 | `SavingsGoal` + CRUD y archivado | Completada. |
+| 4 | `Movement` + `IdempotencyRecord` + ingresos/gastos | Completada. |
+| 5 | `Budget` + consumo mensual | Completada. |
+| 6 | Aportes a metas y fondo principal (`SavingsFund`, migraciones `0002`, endpoints de contribuciones) | Completada; un aporte sigue siendo un `Movement` sin tabla propia. |
+| 7 | Analítica, Dashboard y Reportes | Completada. |
+| 8 | Endurecimiento, producción, despliegue e integración del frontend | Frontend integrado, `lint` y `build` correctos. Pendiente: aplicar migraciones en Supabase y verificar la configuración de producción. |
 
-La autenticación no se considera entregada por tener solo los settings: requiere
-flujo real y pruebas. Las fases 2–7 no pueden ejecutarse ni exponer endpoints
-protegidos mientras el gate de la fase 1 no esté verde.
-
-Cada fase que cambie el esquema debe incluir su migración y sus pruebas. Las
-fases 6 y 7 no crean tablas; solo generan migración si añaden constraints o
-índices. La migración inicial de `users` está generada, pero no se aplicó.
+La autenticación se validó con pruebas de API antes de exponer los recursos
+financieros. Cada endpoint protegido usa `IsAuthenticated`/`IsActiveAccount` y
+aislamiento por propietario. Las fases 6 y 7 no crean una tabla de aportes; la
+fase 6 añadió `SavingsFund` y la FK `Movement.savings_fund`.
 
 ## 14. Decisiones pendientes (no bloqueantes)
 
 El diseño del modelo, los endpoints, los cálculos y las decisiones de seguridad
 del MVP está cerrado. Quedan dos definiciones de cumplimiento que no impiden
-iniciar la implementación:
+operar el MVP:
 
 1. **Versionado de términos y privacidad.** El MVP registra
    `terms_accepted_at`, pero no la versión aceptada. Si legal exige demostrar la
@@ -887,17 +886,15 @@ metas, periodos completos, base 50/30/20 sin ingresos ni baja de cuenta.
 
 ## 15. Lo que falta
 
-- Implementar los modelos financieros `Category`, `SavingsGoal`, `Movement`,
-  `Budget` e `IdempotencyRecord`.
-- Aplicar la migración inicial de `users` y validar constraints/transacciones en
-  PostgreSQL; la restricción de `full_name` y las demás constraints no están
-  físicamente validadas hasta ese paso.
-- Implementar endpoints, serializers, servicios y selectores financieros.
-- Completar el registro público con categorías predeterminadas en la fase 2.
-- Implementar las reglas financieras y sus pruebas con base de datos.
-- Implementar dashboard, reportes e idempotencia transaccional.
-- Integrar el frontend y verificar el despliegue de producción.
+- Aplicar las migraciones en Supabase/PostgreSQL de producción y verificar el
+  esquema resultante. No se ejecutó ninguna migración contra Supabase desde este
+  repositorio.
+- Verificar las variables de producción, CORS/CSRF, cookies `Secure` y HSTS en el
+  entorno de despliegue.
+- Si se adopta OpenAPI, generarlo y mantenerlo sincronizado con el contrato.
+- Las decisiones de cumplimiento de §14 (versionado de términos y retención
+  legal) siguen fuera del alcance funcional del MVP.
 
-El frontend no se modificó y no se eliminó ninguna funcionalidad existente. La
-documentación es la base para iniciar la implementación. Los pendientes de §14
-son de cumplimiento y no bloquean el desarrollo del MVP.
+No quedan módulos financieros pendientes en código: modelos, migraciones,
+servicios, selectores, endpoints, pruebas y la integración del frontend están
+implementados. Los pendientes anteriores son operativos o de cumplimiento.

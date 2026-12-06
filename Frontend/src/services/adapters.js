@@ -24,6 +24,13 @@ export const categoriaDesdeApi = (c) => ({
 
 export const movimientoDesdeApi = (m) => {
   const valor = num(m.amount)
+  // Las transferencias a ahorro no tienen categoría: se etiquetan con su
+  // meta o con el fondo principal, según corresponda.
+  const etiquetaAhorro = m.savings_goal
+    ? `Ahorro · ${m.savings_goal.name}`
+    : m.savings_fund
+      ? `Ahorro · ${m.savings_fund.name}`
+      : ''
   return {
     id: m.id,
     nombre: m.description,
@@ -31,10 +38,7 @@ export const movimientoDesdeApi = (m) => {
     valor,
     monto: valor,
     tipo: m.movement_type === 'income' ? 'ingreso' : 'gasto',
-    // Las transferencias a ahorro no tienen categoría: se etiquetan con su meta.
-    categoria:
-      m.category?.name ||
-      (m.savings_goal ? `Ahorro · ${m.savings_goal.name}` : ''),
+    categoria: m.category?.name || etiquetaAhorro,
     categoriaId: m.category?.id || null,
     esAporte: m.movement_type === 'savings_transfer',
     fecha: fechaLocal(m.movement_date),
@@ -46,6 +50,22 @@ export const aporteDesdeApi = (m) => ({
   valor: num(m.amount),
   fecha: fechaLocal(m.movement_date),
   descripcion: m.description,
+})
+
+/**
+ * Fondo principal de ahorro. No tiene meta, plazo ni porcentaje de progreso:
+ * su único valor acumulado es la suma de sus aportes.
+ */
+export const fondoDesdeApi = (f, aportes = []) => ({
+  id: f?.id || null,
+  inicializado: Boolean(f?.initialized),
+  nombre: f?.name || 'Fondo principal de ahorro',
+  saldo: num(f?.balance),
+  cantidadAportes: f?.contributions_count || 0,
+  ultimoAporte: f?.last_contribution_date
+    ? fechaLocal(f.last_contribution_date)
+    : null,
+  aportes,
 })
 
 const ESTADO_META = {

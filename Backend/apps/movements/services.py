@@ -19,6 +19,7 @@ def persist_movement(
     movement_date=None,
     category=None,
     savings_goal=None,
+    savings_fund=None,
 ) -> Movement:
     return Movement.objects.create(
         user=user,
@@ -28,6 +29,7 @@ def persist_movement(
         movement_date=movement_date or dates.business_today(),
         category=category,
         savings_goal=savings_goal,
+        savings_fund=savings_fund,
     )
 
 
@@ -45,15 +47,29 @@ def create_income_expense(
 
 
 def create_savings_transfer(
-    user, goal, *, amount, movement_date=None, description=None
+    user,
+    goal=None,
+    *,
+    fund=None,
+    amount,
+    movement_date=None,
+    description=None,
 ) -> Movement:
+    """Create a transfer linked to exactly one savings target (goal or fund)."""
+    if (goal is None) == (fund is None):
+        raise ValueError("La transferencia debe tener una meta o un fondo.")
+    if goal is not None:
+        default_description = f"Aporte a {goal.name}"
+    else:
+        default_description = "Aporte al fondo principal de ahorro"
     return persist_movement(
         user=user,
         movement_type=Movement.TYPE_SAVINGS_TRANSFER,
         amount=amount,
-        description=description or f"Aporte a {goal.name}",
+        description=description or default_description,
         movement_date=movement_date,
         savings_goal=goal,
+        savings_fund=fund,
     )
 
 

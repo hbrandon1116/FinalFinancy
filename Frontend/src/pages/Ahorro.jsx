@@ -3,6 +3,9 @@ import { useOutletContext } from 'react-router-dom'
 
 import DashboardHeader from '../components/DashboardHeader'
 import SummaryCard from '../components/SummaryCard'
+import FundCard from '../components/FundCard'
+import FundContributionModal from '../components/FundContributionModal'
+import FundDetailsModal from '../components/FundDetailsModal'
 import GoalCard from '../components/GoalCard'
 import GoalModal from '../components/GoalModal'
 import ContributionModal from '../components/ContributionModal'
@@ -14,19 +17,21 @@ import { useAhorro } from '../hooks/useAhorro'
 /**
  * Ahorro
  *
- * Página de metas de ahorro e inversión personal de FinalFinancy.
- * Permite crear metas, registrar aportes, consultar el progreso en tiempo real
- * y revisar el historial de transacciones de cada objetivo.
+ * Página de ahorro personal de FinalFinancy. El fondo principal (ahorro libre,
+ * sin meta) se muestra separado de las metas con objetivo y fecha límite.
+ * Permite crear metas, registrar aportes y revisar el historial.
  */
 function Ahorro() {
   const { toggleSidebar } = useOutletContext()
   const {
     metas,
     resumenMetas,
+    fondo,
     crearMeta,
     editarMeta,
     eliminarMeta,
     registrarAporte,
+    registrarAporteFondo,
   } = useAhorro()
 
   // Estados de control de modales
@@ -35,6 +40,9 @@ function Ahorro() {
   const [metaAEliminar, setMetaAEliminar] = useState(null)
   const [metaParaAporte, setMetaParaAporte] = useState(null)
   const [metaParaDetalles, setMetaParaDetalles] = useState(null)
+  const [modalAporteFondoAbierto, setModalAporteFondoAbierto] = useState(false)
+  const [modalDetallesFondoAbierto, setModalDetallesFondoAbierto] =
+    useState(false)
 
   // Filtro por estado
   const [filtroEstado, setFiltroEstado] = useState('todas')
@@ -78,6 +86,15 @@ function Ahorro() {
     }
   }
 
+  // Manejador para aportar al fondo principal
+  const handleGuardarAporteFondo = async (datos) => {
+    const res = await registrarAporteFondo(datos)
+    if (res.ok) {
+      setModalAporteFondoAbierto(false)
+    }
+    return res
+  }
+
   // Manejador para confirmar eliminación
   const handleConfirmarEliminar = async () => {
     if (!metaAEliminar) return
@@ -95,7 +112,45 @@ function Ahorro() {
       />
 
       <div className="goals-page">
-        {/* Métricas de resumen general */}
+        {/* Fondo principal: ahorro independiente de las metas */}
+        <section
+          className="savings-fund-section"
+          aria-labelledby="savings-fund-title"
+        >
+          <div className="savings-fund-section__header">
+            <div>
+              <h2
+                className="savings-fund-section__title"
+                id="savings-fund-title"
+              >
+                Fondo principal de ahorro
+              </h2>
+              <p className="savings-fund-section__subtitle">
+                Tu colchón de ahorro libre. No tiene meta, plazo ni progreso:
+                solo acumula aportes.
+              </p>
+            </div>
+            <span className="savings-fund-section__badge">
+              Independiente de las metas
+            </span>
+          </div>
+          <FundCard
+            fondo={fondo}
+            onAportar={() => setModalAporteFondoAbierto(true)}
+            onVerHistorial={() => setModalDetallesFondoAbierto(true)}
+          />
+        </section>
+
+        {/* Métricas de resumen general de las metas */}
+        <div className="goals-section-heading">
+          <div>
+            <h2 className="goals-section-heading__title">Metas de ahorro</h2>
+            <p className="goals-section-heading__subtitle">
+              Objetivos con monto y fecha límite, separados del fondo principal.
+            </p>
+          </div>
+        </div>
+
         <section
           className="dashboard__summary goals-page__summary"
           aria-label="Resumen general de metas de ahorro"
@@ -252,6 +307,21 @@ function Ahorro() {
         onAportar={() => {
           setMetaParaAporte(metaDetallesActualizada)
         }}
+      />
+
+      {/* Modales del fondo principal, separados de las metas */}
+      <FundContributionModal
+        isOpen={modalAporteFondoAbierto}
+        onClose={() => setModalAporteFondoAbierto(false)}
+        onSave={handleGuardarAporteFondo}
+        fondo={fondo}
+      />
+
+      <FundDetailsModal
+        isOpen={modalDetallesFondoAbierto}
+        onClose={() => setModalDetallesFondoAbierto(false)}
+        fondo={fondo}
+        onAportar={() => setModalAporteFondoAbierto(true)}
       />
 
       {/* Modal de Confirmación para Eliminar Meta */}

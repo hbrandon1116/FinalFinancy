@@ -22,6 +22,8 @@ from .serializers import (
     ContributionInputSerializer,
     SavingsGoalInputSerializer,
     SavingsGoalSerializer,
+    fund_brief,
+    fund_payload,
     goal_brief,
 )
 
@@ -148,6 +150,98 @@ class GoalContributionsView(GenericAPIView):
             body = {
                 "movement": MovementSerializer(movement).data,
                 "goal": goal_brief(goal),
+            }
+            return status.HTTP_201_CREATED, to_jsonable(body)
+
+        status_code, body, replayed = run_idempotent(
+            request,
+            user=request.user,
+            operation=IdempotencyRecord.OPERATION_SAVINGS_TRANSFER,
+            execute=execute,
+        )
+        return idempotent_response(body, status_code, replayed)
+
+
+class SavingsFundView(GenericAPIView):
+    """GET/POST /api/v1/savings-fund/.
+
+    GET returns the fund or its zeroed uninitialized representation. POST
+    initializes it idempotently: ``201`` the first time and ``200`` afterwards.
+    """
+
+    permission_classes = [IsActiveAccount]
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get(self, request):
+        return Response(fund_payload(selectors.get_fund(request.user)))
+
+    def post(self, request):
+        _, created = services.initialize_fund(request.user)
+        return Response(
+            fund_payload(selectors.get_fund(request.user)),
+            status=(
+                status.HTTP_201_CREATED if created else status.HTTP_200_OK
+            ),
+        )
+
+
+class FundContributionsView(GenericAPIView):
+    """GET/POST /api/v1/savings-fund/contributions/.
+
+    The principal fund is independent from goals; its contributions are still
+    ordinary ``savings_transfer`` movements, never expenses.
+    """
+
+    permission_classes = [IsActiveAccount]
+    serializer_class = MovementSerializer
+    http_method_names = ["get", "post", "head", "options"]
+
+    def _history(self, request):
+        fund = selectors.get_fund(request.user)
+        if fund is None:
+            return user_movements(request.user).none()
+        return user_movements(request.user).filter(
+            savings_fund_id=fund.pk,
+            movement_type=Movement.TYPE_SAVINGS_TRANSFER,
+        )
+
+    def get(self, request):
+        queryset = self._history(request)
+        params = request.query_params
+
+        from apps.movements.selectors import MovementFilterSerializer
+
+        filters = MovementFilterSerializer(
+            data={
+                key: params[key]
+                for key in ("date_from", "date_to", "ordering")
+                if key in params
+            }
+        )
+        filters.is_valid(raise_exception=True)
+        data = filters.validated_data
+        if "date_from" in data:
+            queryset = queryset.filter(movement_date__gte=data["date_from"])
+        if "date_to" in data:
+            queryset = queryset.filter(movement_date__lte=data["date_to"])
+        queryset = order_movements(queryset, data.get("ordering"))
+
+        page = self.paginate_queryset(queryset)
+        return self.get_paginated_response(
+            MovementSerializer(page, many=True).data
+        )
+
+    def post(self, request):
+        def execute():
+            serializer = ContributionInputSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            movement, fund = services.contribute_to_fund(
+                request.user, **serializer.validated_data
+            )
+            movement = user_movements(request.user).get(pk=movement.pk)
+            body = {
+                "movement": MovementSerializer(movement).data,
+                "fund": fund_brief(fund),
             }
             return status.HTTP_201_CREATED, to_jsonable(body)
 

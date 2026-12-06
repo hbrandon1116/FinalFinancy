@@ -1,36 +1,36 @@
 # Reglas de negocio financieras — FinalFinancy
 
-> Estado: **reglas oficiales vigentes del MVP; implementación financiera
-> pendiente**. Este documento conserva las fórmulas y decisiones de negocio; no
-> implementa modelos ni servicios. Todavía no existen `Category`, `SavingsGoal`,
-> `Movement`, `Budget` ni `IdempotencyRecord`; la migración inicial de `users` está
-> generada pero no aplicada, y los endpoints financieros no están habilitados. Las
-> constraints descritas son el objetivo de diseño, no un esquema ya aplicado en
-> PostgreSQL.
-> No modifican el frontend actual.
+> Estado: **reglas oficiales vigentes e implementadas**. Los modelos, servicios,
+> selectores y endpoints aplican estas fórmulas; la suite del backend (179
+> pruebas) se ejecutó contra PostgreSQL 15 efímero y cubre las reglas financieras
+> y el fondo principal. Las migraciones están generadas y validadas en pruebas;
+> su aplicación en Supabase es un paso operativo pendiente.
 > Entidades y campos canónicos: [diseño de base de datos](./database-design.md).
 
 ## 1. Principios
 
 1. **Un solo origen de verdad:** todos los importes nacen de `Movement`.
 2. **Los ahorros son transferencias internas, no gastos.** Un
-   `Movement` de tipo `savings_transfer` mueve dinero disponible hacia una meta;
-   no incrementa el total de gastos, no consume presupuestos y no entra en las
-   secciones Necesidades/Deseos de la regla 50/30/20.
+   `Movement` de tipo `savings_transfer` mueve dinero disponible hacia una meta o
+   el fondo principal; no incrementa el total de gastos, no consume presupuestos
+   y no entra en las secciones Necesidades/Deseos de la regla 50/30/20.
 3. **Cada cálculo se filtra por usuario y por rango de fechas.** Nunca se suman
    datos de otros usuarios.
 4. **Los importes se calculan con `Decimal`, no con `float`.**
-5. **El progreso de una meta se deriva de sus transferencias.** No existe un
-   contador `saved_amount` editable ni almacenado. `status`
+5. **El progreso de una meta y el saldo del fondo se derivan de sus
+   transferencias.** No existe un contador `saved_amount` editable ni un saldo de
+   fondo almacenado. `status` de la meta
    (`in_progress`/`completed`/`expired`) también es calculado y no es una columna.
+   El fondo no tiene objetivo, fecha límite ni progreso.
 6. **Un periodo mensual se expresa como intervalo semiabierto**
    `[primer día del mes, primer día del mes siguiente)`, para no duplicar el
    último día ni depender de la hora.
-7. **Las transferencias a ahorro tienen un único canal de creación:**
-   `POST /api/v1/savings-goals/{id}/contributions/`. `POST /api/v1/movements/`
-   solo acepta `income` y `expense`; un `savings_transfer` enviado allí se
-   rechaza con `400`. La edición y eliminación de aportes existentes se hacen por
-   `/api/v1/movements/{id}/`.
+7. **Las transferencias a ahorro tienen canales de creación dedicados:**
+   `POST /api/v1/savings-goals/{id}/contributions/` para una meta y
+   `POST /api/v1/savings-fund/contributions/` para el fondo principal.
+   `POST /api/v1/movements/` solo acepta `income` y `expense`; un
+   `savings_transfer` enviado allí se rechaza con `400`. La edición y eliminación
+   de aportes existentes se hacen por `/api/v1/movements/{id}/`.
 
 ## 2. Clasificación contable de los movimientos
 
@@ -38,18 +38,19 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `income` | Suma | No | Suma | No | No | No |
 | `expense` | No | Suma | Resta | **Sí** | No | Necesidades o deseos según categoría |
-| `savings_transfer` | No | **No** | **Resta** | **No** | Suma progreso | **Ahorro** |
+| `savings_transfer` | No | **No** | **Resta** | **No** | Suma progreso de la meta o saldo del fondo | **Ahorro** |
 
 La restricción de base de datos impide que un `savings_transfer` tenga
-`category_id`. Aunque se consultara por categoría, todo cálculo de gasto filtra
-explícitamente `movement_type = 'expense'`.
+`category_id` y exige exactamente un destino: una meta o el fondo principal.
+Aunque se consultara por categoría, todo cálculo de gasto filtra explícitamente
+`movement_type = 'expense'`.
 
 ### 2.1 Diferencia entre balance y dinero disponible
 
 - **Balance neto:** resultado del periodo. No descuenta ahorro porque la
   transferencia no destruye riqueza, solo cambia su ubicación.
 - **Dinero disponible:** efectivo del periodo que no está comprometido en
-  gastos ni en aportes a metas.
+  gastos ni en aportes a metas o al fondo principal.
 
 ```
 net_balance      = income_total - expense_total
@@ -171,8 +172,8 @@ savings_contributions = SUM(amount)
                           AND movement_date BETWEEN from AND to
 ```
 
-Es el total aportado a metas dentro del periodo. No es lo mismo que el saldo
-acumulado de las metas.
+Es el total aportado a metas y al fondo principal dentro del periodo. No es lo
+mismo que el saldo acumulado de las metas ni el saldo del fondo.
 
 ### 4.4 Ahorro acumulado histórico
 
@@ -182,9 +183,9 @@ savings_accumulated = SUM(amount)
                         AND movement_type = 'savings_transfer'
 ```
 
-No se filtra por fecha. Incluye aportes a metas archivadas, porque el dinero se
-transfirió y debe conservarse en la historia. En la UI se puede mostrar como
-«Total acumulado en todas las metas».
+No se filtra por fecha. Incluye aportes a metas archivadas y al fondo principal,
+porque el dinero se transfirió y debe conservarse en la historia. En la UI se
+puede mostrar como «Total acumulado en metas y fondo».
 
 ### 4.5 Balance neto
 
@@ -221,7 +222,7 @@ En la API, el campo `savings_total` representa exactamente
 `savings_contributions` del periodo. `savings_accumulated` solo aparece en el
 Dashboard y no se usa como saldo disponible.
 
-## 5. Progreso de metas de ahorro
+## 5. Progreso de metas y saldo del fondo
 
 Para una meta `g` del usuario:
 
@@ -290,6 +291,48 @@ guarda en la tabla.
 - El endpoint de reportes no debe reconstruir el nombre de la meta desde una
   copia: puede usar el movimiento y, si la meta existe archivada, su nombre.
 
+### 5.5 Fondo principal de ahorro
+
+Cada usuario tiene como máximo un fondo principal, independiente de las metas.
+No tiene objetivo, fecha límite, progreso, importe restante ni saldo máximo.
+
+```
+fund_balance             = SUM(amount) de los Movement
+                           WHERE savings_fund_id = f.id
+                             AND movement_type = 'savings_transfer'
+
+fund_contributions_count = COUNT(Movement) con las mismas condiciones
+
+last_contribution_date   = MAX(movement_date) con las mismas condiciones
+```
+
+El saldo y los contadores se calculan siempre al leer; no se almacenan. Si el
+usuario aún no tiene fila, la API devuelve `initialized=false` y
+`balance = "0.00"`.
+
+**Reglas del aporte al fondo**
+
+- Es un `Movement` de tipo `savings_transfer` con `category = NULL`,
+  `savings_goal = NULL` y `savings_fund = fondo`. **No es un gasto.**
+- Aumenta `fund_balance` y `savings_contributions` del periodo; reduce
+  `available_money`. No altera `expense_total`, `net_balance`, presupuestos,
+  metas, resumen de metas ni las secciones Necesidades/Deseos. La sección Ahorro
+  de la regla 50/30/20 incluye los aportes a metas y al fondo.
+- Editar `amount` recalcula el saldo; editar `movement_date` mueve el aporte de
+  periodo; eliminar el movimiento reduce el saldo y aumenta `available_money`.
+- No existen retiros del fondo. Tampoco se transfiere dinero entre una meta y el
+  fondo: cada aporte tiene un destino fijo; para corregirlo se elimina y se crea
+  otro aporte.
+- El fondo se inicializa con `POST /savings-fund/` o de forma perezosa con el
+  primer aporte. `GET /savings-fund/` no crea la fila.
+- La relación `SavingsFund → User` es única. Dos creaciones concurrentes se
+  arbitran por `UNIQUE (user_id)`: una crea y la otra relee el fondo confirmado.
+- Los aportes a metas no alimentan el fondo y los aportes al fondo no alimentan
+  ninguna meta. Son destinos mutuamente excluyentes.
+- El aporte al fondo usa `Idempotency-Key` con la operación
+  `create_savings_transfer`; la ruta forma parte del fingerprint, por lo que una
+  clave usada en aportes a metas no se reutiliza silenciosamente.
+
 ## 6. Presupuestos
 
 ### 6.1 Consumo de un presupuesto
@@ -348,14 +391,16 @@ dos veces.
 
 ### 6.4 Aislamiento del ahorro
 
-Un aporte a una meta:
+Un aporte a una meta o al fondo principal:
 
 - no tiene `category_id` (restricción de base),
 - no es `movement_type='expense'`,
 - por tanto no aparece en `spent_amount` ni en `spent_total`.
 
 Prueba de regresión obligatoria: crear un aporte de 1.000.000 no debe cambiar
-ningún `spent_amount` ni ningún estado de presupuesto.
+ningún `spent_amount` ni ningún estado de presupuesto. La prueba del fondo añade
+además que un aporte de 999.999 no altera `spent_amount`, `remaining_amount`,
+`usage_percent` ni `status` de ningún presupuesto.
 
 ## 7. Gastos por categoría
 
@@ -418,9 +463,9 @@ unclassified_expense = expense_total - needs_expense - wants_expense
 savings_amount = Σ savings_transfer.amount del periodo
 ```
 
-La sección Ahorro **no** es una categoría de gasto. Son transferencias a metas.
-Por eso no se puede contar dos veces: un aporte no está en `needs_expense` ni en
-`wants_expense`, y tampoco en `expense_total`.
+La sección Ahorro **no** es una categoría de gasto. Son transferencias a metas y
+al fondo principal. Por eso no se puede contar dos veces: un aporte no está en
+`needs_expense` ni en `wants_expense`, y tampoco en `expense_total`.
 
 ### 8.3 Porcentajes y recomendaciones
 
@@ -567,7 +612,7 @@ del mismo rango, salvo que se apliquen filtros adicionales.
 ### 10.4 Regla 50/30/20
 
 §8 con el rango seleccionado. La sección Ahorro usa todos los
-`savings_transfer` del rango, no los depósitos acumulados de las metas.
+`savings_transfer` del rango (metas y fondo), no los depósitos acumulados.
 
 ### 10.5 Reporte y presupuestos
 
@@ -599,6 +644,10 @@ consumo de las categorías que tienen límite definido.
 | Aporte mayor al restante | Permitido; sobreahorro; `remaining = 0`; progreso puede superar 100. |
 | Aporte a meta vencida | Permitido si no está archivada; sigue vencida hasta completarse. |
 | Aporte a meta archivada | Rechazado con `409 archived_goal`. |
+| Fondo no inicializado | `GET /savings-fund/` devuelve `initialized=false`, saldo `0.00` y no crea fila; el primer aporte lo inicializa. |
+| Fondo sin aportes | `balance = "0.00"`, `contributions_count = 0`, `last_contribution_date = null`. |
+| Aporte al fondo | Aumenta el saldo del fondo y reduce `available_money`; no toca gastos, presupuestos, metas ni `net_balance`. |
+| Retiro del fondo | No existe en el MVP; se corrige eliminando o editando el aporte. |
 | Meta con objetivo reducido | Si `saved >= new_target`, pasa a `completed`; el exceso no se devuelve. |
 | Estado de meta | `in_progress`/`completed`/`expired` se calcula desde `target_amount`, `deadline` y los aportes; `archived_at` es un archivo separado. No se almacena ni se acepta en requests. |
 | Transferencia eliminada | Reduce progreso y ahorro; no cambia gasto ni presupuesto. |
@@ -615,19 +664,19 @@ consumo de las categorías que tienen límite definido.
 
 ## 13. Invariantes y pruebas obligatorias
 
-**Estado actual de la suite:** hay 29 pruebas exitosas, todas sin base de datos.
-Cubren el modelo `User` (incluida la declaración de la constraint de
-`full_name`), los modelos abstractos, la configuración y el manejador de errores.
-No cubren ninguna de las reglas financieras de este documento.
+**Estado actual de la suite:** 179 pruebas del backend ejecutadas con PostgreSQL
+15 efímero (`manage.py test --settings=config.settings.test`), todas exitosas.
+Incluyen 17 pruebas específicas del fondo principal que cubren inicialización,
+saldo, aislamiento contable, idempotencia, aislamiento por usuario y coherencia
+Dashboard/Reportes. El frontend pasa `npm run lint` y `npm run build`.
 
-Los siguientes invariantes son la cobertura obligatoria de las fases 2–7 y
-todavía no están implementados. El backend deberá incluir tests que demuestren:
+Los siguientes invariantes están implementados y cubiertos por la suite:
 
 1. `expense_total` solo suma `movement_type='expense'`.
 2. Crear un `savings_transfer` no modifica `expense_total`.
 3. Crear un `savings_transfer` no modifica ningún `spent_amount` de presupuesto.
 4. Eliminar un `savings_transfer` restaura el `available_money` del periodo y
-   reduce el progreso de la meta.
+   reduce el progreso de la meta o el saldo del fondo.
 5. `saved_amount` de una meta es igual a la suma de sus transferencias.
 6. `progress_percent`, `remaining_amount` y `status` se recalculan al editar
    importe, fecha u objetivo.
@@ -652,24 +701,40 @@ todavía no están implementados. El backend deberá incluir tests que demuestre
     visibles.
 20. Una distribución que excede el porcentaje recomendado devuelve una
     diferencia positiva, sin recorte ni error.
-21. Reintentar `POST /movements/` o un aporte con la misma `Idempotency-Key` y
-    el mismo payload no crea un segundo movimiento y reproduce la respuesta.
+21. Reintentar `POST /movements/` o un aporte a una meta o al fondo con la misma
+    `Idempotency-Key` y el mismo payload no crea un segundo movimiento y
+    reproduce la respuesta.
 22. La misma clave con otro payload u otra operación/endpoint devuelve
     `409 idempotency_conflict`.
 23. Dos peticiones concurrentes con la misma clave producen como máximo un
     movimiento: una confirma y la otra reproduce la respuesta; si la ganadora
     revierte, la perdedora puede completar la creación. No se espera un 409 de
     «procesamiento en curso».
-24. `POST /movements/` rechaza `savings_transfer` con `400`; el aporte solo se
-    crea por `POST /savings-goals/{id}/contributions/`.
-25. `POST /movements/` y el endpoint de aportes usan el mismo servicio interno de
-    persistencia, sin crear una tabla de aportes ni duplicar la lógica del
-    movimiento.
+24. `POST /movements/` rechaza `savings_transfer` con `400`; los aportes solo se
+    crean por `POST /savings-goals/{id}/contributions/` o
+    `POST /savings-fund/contributions/`.
+25. `POST /movements/` y ambos endpoints de aportes usan el mismo servicio
+    interno de persistencia, sin crear una tabla de aportes ni duplicar la
+    lógica del movimiento.
 26. `status` de la meta no es una columna: se recalcula con los aportes,
     `target_amount` y `deadline`; `archived_at` es un archivo separado. `status`
     enviado en POST/PATCH devuelve `400`.
 27. Desactivar o anonimizar una cuenta no deja movimientos sin propietario y
     revoca los refresh tokens.
+28. Cada usuario tiene como máximo un fondo; `POST /savings-fund/` responde
+    `201` la primera vez y `200` después, y `GET` no crea la fila.
+29. Un aporte al fondo es un `savings_transfer` con `category=NULL`,
+    `savings_goal=NULL` y `savings_fund=fondo`; no existe una tabla de aportes.
+30. `balance`, `contributions_count` y `last_contribution_date` del fondo se
+    derivan de sus movimientos y se recalculan al editar o eliminar el aporte.
+31. Un aporte al fondo reduce `available_money` y no modifica `expense_total`,
+    `net_balance`, presupuestos ni metas.
+32. Un usuario no puede ver ni aportar al fondo de otro; los endpoints exigen
+    autenticación.
+33. La misma `Idempotency-Key` con el mismo payload no duplica; con otro payload
+    devuelve `409`; una clave usada en una meta no se reutiliza en el fondo.
+34. Dashboard y Reportes incluyen los aportes al fondo en `savings_total` y
+    `available_money` con los mismos importes.
 
 ## 14. Ejemplo de consulta SQL de referencia
 

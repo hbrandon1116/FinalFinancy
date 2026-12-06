@@ -7,7 +7,7 @@ from apps.common.exceptions import ArchivedGoal, DuplicateResource
 from apps.movements import services as movement_services
 
 from . import selectors
-from .models import SavingsGoal
+from .models import SavingsFund, SavingsGoal
 
 DUPLICATE_MESSAGE = "Ya existe una meta activa con ese nombre."
 
@@ -74,3 +74,34 @@ def contribute(user, goal, *, amount, movement_date=None, description=None):
         description=description,
     )
     return movement, selectors.get_goal(user, goal.pk)
+
+
+def initialize_fund(user):
+    """Return ``(fund, created)``, creating the user's single fund if needed.
+
+    The ``OneToOneField`` unique constraint arbitrates concurrent requests: the
+    loser re-reads the committed row instead of creating a second fund.
+    """
+    try:
+        return SavingsFund.objects.get_or_create(user=user)
+    except IntegrityError:
+        return SavingsFund.objects.get(user=user), False
+
+
+def contribute_to_fund(
+    user, *, amount, movement_date=None, description=None
+):
+    """Create a ``savings_transfer`` into the principal fund.
+
+    Returns ``(movement, refreshed fund)``. The fund is initialized lazily so a
+    first contribution can never leave a movement without its fund.
+    """
+    fund, _ = initialize_fund(user)
+    movement = movement_services.create_savings_transfer(
+        user,
+        fund=fund,
+        amount=amount,
+        movement_date=movement_date,
+        description=description,
+    )
+    return movement, selectors.get_fund(user)

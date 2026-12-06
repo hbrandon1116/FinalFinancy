@@ -44,6 +44,14 @@ export const metasApi = {
     postIdempotente(`/savings-goals/${id}/contributions/`, datos),
 }
 
+export const fondosApi = {
+  obtener: () => get('/savings-fund/'),
+  inicializar: () => post('/savings-fund/', {}),
+  aportes: () => listarTodo('/savings-fund/contributions/'),
+  aportar: (datos) =>
+    postIdempotente('/savings-fund/contributions/', datos),
+}
+
 export const analiticaApi = {
   dashboard: (params) => get('/dashboard/summary/', { params }),
   reportes: (params) => get('/reports/overview/', { params }),

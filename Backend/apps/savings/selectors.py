@@ -7,14 +7,14 @@ them (business-rules.md §5). Nothing is stored.
 
 from decimal import Decimal
 
-from django.db.models import Count, DecimalField, F, Q, Sum, Value
+from django.db.models import Count, DecimalField, F, Max, Q, Sum, Value
 from django.db.models.functions import Coalesce
 
 from apps.common import dates
 from apps.common.money import ZERO, money, percent
 from apps.movements.models import Movement
 
-from .models import SavingsGoal
+from .models import SavingsFund, SavingsGoal
 
 STATUS_IN_PROGRESS = "in_progress"
 STATUS_COMPLETED = "completed"
@@ -86,3 +86,32 @@ def goal_summary(goals, today=None) -> dict:
 
 def goal_progress_percent(goal) -> float:
     return percent(goal.saved_amount, goal.target_amount)
+
+
+# ---------------------------------------------------------------------------
+# Principal savings fund
+# ---------------------------------------------------------------------------
+
+
+def funds_queryset(user):
+    """Annotated fund of ``user`` (balance and history always derived)."""
+    return SavingsFund.objects.filter(user=user).annotate(
+        balance=Coalesce(
+            Sum("movements__amount", filter=_TRANSFER),
+            Value(ZERO),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        contributions_count=Count("movements", filter=_TRANSFER),
+        last_contribution_date=Max(
+            "movements__movement_date", filter=_TRANSFER
+        ),
+    )
+
+
+def get_fund(user):
+    """The user's fund or ``None`` when it has not been initialized yet."""
+    return funds_queryset(user).first()
+
+
+def fund_balance(fund) -> Decimal:
+    return fund.balance if fund is not None else ZERO

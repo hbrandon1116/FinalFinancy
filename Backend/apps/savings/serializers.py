@@ -7,6 +7,7 @@ from apps.common.money import money
 from apps.common.validators import amount_field, reject_unknown_fields
 
 from . import selectors
+from .models import FUND_NAME
 
 READ_ONLY_FIELDS = [
     "status",
@@ -53,6 +54,45 @@ def goal_brief(goal) -> dict:
         "remaining_amount": money(selectors.goal_remaining(goal)),
         "progress_percent": selectors.goal_progress_percent(goal),
         "status": selectors.goal_status(goal),
+    }
+
+
+def fund_payload(fund) -> dict:
+    """SavingsFundResource, including the zeroed uninitialized representation."""
+    if fund is None:
+        return {
+            "id": None,
+            "name": FUND_NAME,
+            "initialized": False,
+            "balance": money(0),
+            "contributions_count": 0,
+            "last_contribution_date": None,
+            "created_at": None,
+            "updated_at": None,
+        }
+    return {
+        "id": str(fund.id),
+        "name": FUND_NAME,
+        "initialized": True,
+        "balance": money(fund.balance),
+        "contributions_count": fund.contributions_count,
+        "last_contribution_date": (
+            fund.last_contribution_date.isoformat()
+            if fund.last_contribution_date
+            else None
+        ),
+        "created_at": fund.created_at.isoformat().replace("+00:00", "Z"),
+        "updated_at": fund.updated_at.isoformat().replace("+00:00", "Z"),
+    }
+
+
+def fund_brief(fund) -> dict:
+    """Compact fund block embedded in a fund contribution response."""
+    return {
+        "id": str(fund.id),
+        "name": FUND_NAME,
+        "balance": money(fund.balance),
+        "contributions_count": fund.contributions_count,
     }
 
 

@@ -46,6 +46,7 @@ function Dashboard() {
   const ingresos = Number(datos?.summary.income_total) || 0
   const gastos = Number(datos?.summary.expense_total) || 0
   const balance = Number(datos?.summary.net_balance) || 0
+  const disponible = Number(datos?.summary.available_money) || 0
   const regla503020 = datos ? reglaDashboardDesdeApi(datos.rule_503020) : []
   const recientes = datos ? datos.recent_movements.map(movimientoDesdeApi) : []
 
@@ -83,7 +84,12 @@ function Dashboard() {
             subtitulo="(del mes)"
             monto={balance}
             tendencia={balance >= 0 ? 'positivo' : 'negativo'}
-            className="summary-card--balance"
+          />
+          <SummaryCard
+            titulo="Disponible"
+            subtitulo="(después del ahorro)"
+            monto={disponible}
+            tendencia={disponible >= 0 ? 'neutro' : 'negativo'}
           />
         </section>
 

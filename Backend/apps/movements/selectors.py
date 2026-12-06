@@ -60,7 +60,7 @@ def format_totals(totals: dict) -> dict:
 
 def user_movements(user):
     return Movement.objects.filter(user=user).select_related(
-        "category", "savings_goal"
+        "category", "savings_goal", "savings_fund"
     )
 
 
@@ -86,6 +86,7 @@ class MovementFilterSerializer(serializers.Serializer):
     )
     category = serializers.UUIDField(required=False)
     savings_goal = serializers.UUIDField(required=False)
+    savings_fund = serializers.UUIDField(required=False)
     month = serializers.CharField(required=False)
     date_from = serializers.DateField(required=False)
     date_to = serializers.DateField(required=False)
@@ -128,6 +129,8 @@ def filter_movements(queryset, params: dict):
         queryset = queryset.filter(category_id=params["category"])
     if "savings_goal" in params:
         queryset = queryset.filter(savings_goal_id=params["savings_goal"])
+    if "savings_fund" in params:
+        queryset = queryset.filter(savings_fund_id=params["savings_fund"])
     if "month" in params:
         start = params["month"]
         queryset = in_range(queryset, start, dates.month_end(start))

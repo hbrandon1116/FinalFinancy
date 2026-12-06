@@ -1,8 +1,10 @@
 """Movement model (database-design.md §4.3).
 
-Single source of truth for dashboard, budgets, goals and reports. The shape
-CHECK guarantees at database level that a ``savings_transfer`` has no category,
-so it can never enter a budget or the expense totals.
+Single source of truth for dashboard, budgets, goals, the principal fund and
+reports. The shape CHECK guarantees at database level that a
+``savings_transfer`` has no category, so it can never enter a budget or the
+expense totals. A transfer belongs to exactly one savings target: a goal or the
+principal fund.
 """
 
 from django.db import models
@@ -40,6 +42,13 @@ class Movement(BaseModel):
         null=True,
         blank=True,
     )
+    savings_fund = models.ForeignKey(
+        "savings.SavingsFund",
+        on_delete=models.PROTECT,
+        related_name="movements",
+        null=True,
+        blank=True,
+    )
     movement_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     description = models.CharField(max_length=255)
@@ -66,11 +75,21 @@ class Movement(BaseModel):
                     Q(movement_type__in=["income", "expense"])
                     & Q(category__isnull=False)
                     & Q(savings_goal__isnull=True)
+                    & Q(savings_fund__isnull=True)
                 )
                 | (
                     Q(movement_type="savings_transfer")
                     & Q(category__isnull=True)
-                    & Q(savings_goal__isnull=False)
+                    & (
+                        (
+                            Q(savings_goal__isnull=False)
+                            & Q(savings_fund__isnull=True)
+                        )
+                        | (
+                            Q(savings_goal__isnull=True)
+                            & Q(savings_fund__isnull=False)
+                        )
+                    )
                 ),
                 name="movements_shape_valid",
             ),
@@ -99,6 +118,10 @@ class Movement(BaseModel):
             models.Index(
                 fields=["user", "savings_goal"],
                 name="mov_user_goal_idx",
+            ),
+            models.Index(
+                fields=["savings_fund", "movement_date"],
+                name="mov_fund_date_idx",
             ),
         ]
 
