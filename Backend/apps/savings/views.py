@@ -13,7 +13,11 @@ from apps.common.models import IdempotencyRecord
 from apps.common.money import to_jsonable
 from apps.common.permissions import IsActiveAccount
 from apps.movements.models import Movement
-from apps.movements.selectors import order_movements, user_movements
+from apps.movements.selectors import (
+    MovementFilterSerializer,
+    order_movements,
+    user_movements,
+)
 from apps.movements.serializers import MovementSerializer
 from apps.movements.views import idempotent_response
 
@@ -22,6 +26,7 @@ from .serializers import (
     ContributionInputSerializer,
     SavingsGoalInputSerializer,
     SavingsGoalSerializer,
+    WithdrawalInputSerializer,
     fund_brief,
     fund_payload,
     goal_brief,
@@ -37,6 +42,25 @@ def _get_goal_or_404(user, pk):
 
 def _truthy(value) -> bool:
     return str(value).lower() in {"1", "true", "yes", "on"}
+
+
+def _filter_history(request, queryset, *, include_movement_type=False):
+    """Apply the same date/ordering filters used by the movement history."""
+    keys = ["date_from", "date_to", "ordering"]
+    if include_movement_type:
+        keys.append("movement_type")
+    filters = MovementFilterSerializer(
+        data={key: request.query_params[key] for key in keys if key in request.query_params}
+    )
+    filters.is_valid(raise_exception=True)
+    data = filters.validated_data
+    if "movement_type" in data:
+        queryset = queryset.filter(movement_type=data["movement_type"])
+    if "date_from" in data:
+        queryset = queryset.filter(movement_date__gte=data["date_from"])
+    if "date_to" in data:
+        queryset = queryset.filter(movement_date__lte=data["date_to"])
+    return order_movements(queryset, data.get("ordering"))
 
 
 class SavingsGoalListCreateView(ListWithExtraMixin, ListCreateAPIView):
@@ -206,25 +230,7 @@ class FundContributionsView(GenericAPIView):
         )
 
     def get(self, request):
-        queryset = self._history(request)
-        params = request.query_params
-
-        from apps.movements.selectors import MovementFilterSerializer
-
-        filters = MovementFilterSerializer(
-            data={
-                key: params[key]
-                for key in ("date_from", "date_to", "ordering")
-                if key in params
-            }
-        )
-        filters.is_valid(raise_exception=True)
-        data = filters.validated_data
-        if "date_from" in data:
-            queryset = queryset.filter(movement_date__gte=data["date_from"])
-        if "date_to" in data:
-            queryset = queryset.filter(movement_date__lte=data["date_to"])
-        queryset = order_movements(queryset, data.get("ordering"))
+        queryset = _filter_history(request, self._history(request))
 
         page = self.paginate_queryset(queryset)
         return self.get_paginated_response(
@@ -249,6 +255,89 @@ class FundContributionsView(GenericAPIView):
             request,
             user=request.user,
             operation=IdempotencyRecord.OPERATION_SAVINGS_TRANSFER,
+            execute=execute,
+        )
+        return idempotent_response(body, status_code, replayed)
+
+
+class FundContributionDetailView(GenericAPIView):
+    """DELETE /api/v1/savings-fund/contributions/{id}/.
+
+    Annuls one contribution so it stops counting in the balance and every
+    report. It never creates a withdrawal and never physically deletes the
+    audit row.
+    """
+
+    permission_classes = [IsActiveAccount]
+    http_method_names = ["delete", "head", "options"]
+
+    def delete(self, request, pk):
+        services.void_fund_contribution(request.user, pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class FundMovementsView(GenericAPIView):
+    """GET /api/v1/savings-fund/movements/.
+
+    Combined history of contributions and withdrawals. Contributions and
+    withdrawals are distinguished by ``movement_type``.
+    """
+
+    permission_classes = [IsActiveAccount]
+    serializer_class = MovementSerializer
+    http_method_names = ["get", "head", "options"]
+
+    def get(self, request):
+        fund = selectors.get_fund(request.user)
+        if fund is None:
+            queryset = user_movements(request.user).none()
+        else:
+            queryset = user_movements(request.user).filter(
+                savings_fund_id=fund.pk,
+                movement_type__in=[
+                    Movement.TYPE_SAVINGS_TRANSFER,
+                    Movement.TYPE_SAVINGS_WITHDRAWAL,
+                ],
+            )
+        queryset = _filter_history(
+            request, queryset, include_movement_type=True
+        )
+        page = self.paginate_queryset(queryset)
+        return self.get_paginated_response(
+            MovementSerializer(page, many=True).data
+        )
+
+
+class FundWithdrawalsView(GenericAPIView):
+    """POST /api/v1/savings-fund/withdrawals/.
+
+    Creates a ``savings_withdrawal`` linked to the authenticated user's fund.
+    The fund and amount are never accepted from the client; the backend locks
+    the fund row and revalidates the balance before inserting.
+    """
+
+    permission_classes = [IsActiveAccount]
+    serializer_class = MovementSerializer
+    http_method_names = ["post", "head", "options"]
+
+    def post(self, request):
+        def execute():
+            serializer = WithdrawalInputSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            movement, fund = services.withdraw_from_fund(
+                request.user, **serializer.validated_data
+            )
+            movement = user_movements(request.user).get(pk=movement.pk)
+            body = {
+                "movement": MovementSerializer(movement).data,
+                "fund": fund_brief(fund),
+            }
+            return status.HTTP_201_CREATED, to_jsonable(body)
+
+        status_code, body, replayed = run_idempotent(
+            request,
+            user=request.user,
+            operation=IdempotencyRecord.OPERATION_SAVINGS_WITHDRAWAL,
             execute=execute,
         )
         return idempotent_response(body, status_code, replayed)

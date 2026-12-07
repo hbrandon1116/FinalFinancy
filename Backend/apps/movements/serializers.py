@@ -4,7 +4,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 
 from apps.categories.models import Category
-from apps.common.exceptions import ArchivedGoal
+from apps.common.exceptions import ArchivedGoal, WithdrawalImmutable
 from apps.common.fields import UTCDateTimeField
 from apps.common.validators import amount_field, reject_unknown_fields
 from apps.savings.models import FUND_NAME, SavingsGoal
@@ -12,9 +12,10 @@ from apps.savings.models import FUND_NAME, SavingsGoal
 from .models import Movement
 
 CONTRIBUTION_HINT = (
-    "Las transferencias a ahorro se crean con "
+    "Los aportes a ahorro se crean con "
     "POST /api/v1/savings-goals/{id}/contributions/ o "
-    "POST /api/v1/savings-fund/contributions/."
+    "POST /api/v1/savings-fund/contributions/. Los retiros se crean con "
+    "POST /api/v1/savings-fund/withdrawals/."
 )
 
 
@@ -98,7 +99,10 @@ class MovementCreateSerializer(serializers.Serializer):
     category_id = serializers.UUIDField()
 
     def validate_movement_type(self, value):
-        if value == Movement.TYPE_SAVINGS_TRANSFER:
+        if value in (
+            Movement.TYPE_SAVINGS_TRANSFER,
+            Movement.TYPE_SAVINGS_WITHDRAWAL,
+        ):
             raise serializers.ValidationError(CONTRIBUTION_HINT)
         if value not in (Movement.TYPE_INCOME, Movement.TYPE_EXPENSE):
             raise serializers.ValidationError(
@@ -154,6 +158,11 @@ class MovementUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Debe enviar al menos un campo para actualizar."
             )
+
+        movement = self.instance
+        if movement.movement_type == Movement.TYPE_SAVINGS_WITHDRAWAL:
+            raise WithdrawalImmutable()
+
         if "savings_fund_id" in attrs:
             raise serializers.ValidationError(
                 {
@@ -165,7 +174,6 @@ class MovementUpdateSerializer(serializers.Serializer):
             )
 
         user = self.context["request"].user
-        movement = self.instance
 
         if movement.movement_type == Movement.TYPE_SAVINGS_TRANSFER:
             if attrs.get("category_id") is not None:

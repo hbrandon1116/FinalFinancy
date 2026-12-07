@@ -1,10 +1,14 @@
 """Movement model (database-design.md §4.3).
 
 Single source of truth for dashboard, budgets, goals, the principal fund and
-reports. The shape CHECK guarantees at database level that a
-``savings_transfer`` has no category, so it can never enter a budget or the
-expense totals. A transfer belongs to exactly one savings target: a goal or the
-principal fund.
+reports. The shape CHECK guarantees at database level that savings movements
+have no category, so they can never enter a budget or the expense totals. A
+transfer belongs to exactly one savings target: a goal or the principal fund.
+A withdrawal always belongs to the principal fund.
+
+Rows are never physically removed by the API: ``voided_at`` marks a movement as
+annulled and the default manager hides it from every financial calculation.
+The ``all_objects`` manager remains available for auditing.
 """
 
 from django.db import models
@@ -13,15 +17,27 @@ from django.db.models import Q
 from apps.common.models import BaseModel
 
 
+class ActiveMovementManager(models.Manager):
+    """Default manager: active movements only. Use ``all_objects`` for audit."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(voided_at__isnull=True)
+
+
 class Movement(BaseModel):
     TYPE_INCOME = "income"
     TYPE_EXPENSE = "expense"
     TYPE_SAVINGS_TRANSFER = "savings_transfer"
+    TYPE_SAVINGS_WITHDRAWAL = "savings_withdrawal"
     TYPE_CHOICES = [
         (TYPE_INCOME, "Ingreso"),
         (TYPE_EXPENSE, "Gasto"),
         (TYPE_SAVINGS_TRANSFER, "Transferencia a ahorro"),
+        (TYPE_SAVINGS_WITHDRAWAL, "Retiro del fondo de ahorro"),
     ]
+
+    objects = ActiveMovementManager()
+    all_objects = models.Manager()
 
     user = models.ForeignKey(
         "users.User",
@@ -53,6 +69,7 @@ class Movement(BaseModel):
     amount = models.DecimalField(max_digits=14, decimal_places=2)
     description = models.CharField(max_length=255)
     movement_date = models.DateField()
+    voided_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "movements_movement"
@@ -62,7 +79,12 @@ class Movement(BaseModel):
         constraints = [
             models.CheckConstraint(
                 condition=Q(
-                    movement_type__in=["income", "expense", "savings_transfer"]
+                    movement_type__in=[
+                        "income",
+                        "expense",
+                        "savings_transfer",
+                        "savings_withdrawal",
+                    ]
                 ),
                 name="movements_type_valid",
             ),
@@ -90,6 +112,12 @@ class Movement(BaseModel):
                             & Q(savings_fund__isnull=False)
                         )
                     )
+                )
+                | (
+                    Q(movement_type="savings_withdrawal")
+                    & Q(category__isnull=True)
+                    & Q(savings_goal__isnull=True)
+                    & Q(savings_fund__isnull=False)
                 ),
                 name="movements_shape_valid",
             ),

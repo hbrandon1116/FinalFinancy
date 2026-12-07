@@ -184,6 +184,8 @@ def reports_overview(user, *, preset, start, end):
         income = values.get("income", ZERO)
         expense = values.get("expense", ZERO)
         savings = values.get("savings", ZERO)
+        savings_contributions = values.get("savings_contributions", ZERO)
+        savings_withdrawals = values.get("savings_withdrawals", ZERO)
         net = income - expense
         available = income - expense - savings
         accumulated_net += net
@@ -195,6 +197,8 @@ def reports_overview(user, *, preset, start, end):
                 "income_total": money(income),
                 "expense_total": money(expense),
                 "savings_total": money(savings),
+                "savings_contributions": money(savings_contributions),
+                "savings_withdrawals": money(savings_withdrawals),
                 "net_balance": money(net),
                 "available_money": money(available),
             }

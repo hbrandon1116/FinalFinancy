@@ -40,14 +40,21 @@ def aggregate_totals(queryset) -> dict:
     data = queryset.order_by().aggregate(
         income_total=_sum_for(Movement.TYPE_INCOME),
         expense_total=_sum_for(Movement.TYPE_EXPENSE),
-        savings_total=_sum_for(Movement.TYPE_SAVINGS_TRANSFER),
+        savings_contributions=_sum_for(Movement.TYPE_SAVINGS_TRANSFER),
+        savings_withdrawals=_sum_for(Movement.TYPE_SAVINGS_WITHDRAWAL),
     )
     income = data["income_total"]
     expense = data["expense_total"]
-    savings = data["savings_total"]
+    contributions = data["savings_contributions"]
+    withdrawals = data["savings_withdrawals"]
+    # Net savings for the period: contributions minus withdrawals. With no
+    # withdrawals this is identical to the previous gross-contribution value.
+    savings = contributions - withdrawals
     return {
         "income_total": income,
         "expense_total": expense,
+        "savings_contributions": contributions,
+        "savings_withdrawals": withdrawals,
         "savings_total": savings,
         "net_balance": income - expense,
         "available_money": income - expense - savings,
@@ -70,12 +77,32 @@ def in_range(queryset, start, end):
 
 
 def savings_accumulated(user) -> Decimal:
-    """All-time contributions, including archived goals."""
-    return Movement.objects.filter(
-        user=user, movement_type=Movement.TYPE_SAVINGS_TRANSFER
+    """All-time net savings (contributions minus withdrawals), archived goals."""
+    data = Movement.objects.filter(
+        user=user,
+        movement_type__in=[
+            Movement.TYPE_SAVINGS_TRANSFER,
+            Movement.TYPE_SAVINGS_WITHDRAWAL,
+        ],
     ).aggregate(
-        total=Coalesce(Sum("amount"), Value(ZERO), output_field=_DEC)
-    )["total"]
+        contributions=Coalesce(
+            Sum(
+                "amount",
+                filter=Q(movement_type=Movement.TYPE_SAVINGS_TRANSFER),
+            ),
+            Value(ZERO),
+            output_field=_DEC,
+        ),
+        withdrawals=Coalesce(
+            Sum(
+                "amount",
+                filter=Q(movement_type=Movement.TYPE_SAVINGS_WITHDRAWAL),
+            ),
+            Value(ZERO),
+            output_field=_DEC,
+        ),
+    )
+    return data["contributions"] - data["withdrawals"]
 
 
 class MovementFilterSerializer(serializers.Serializer):

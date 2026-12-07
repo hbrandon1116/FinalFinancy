@@ -3,7 +3,10 @@
 from django.urls import path
 
 from .views import (
+    FundContributionDetailView,
     FundContributionsView,
+    FundMovementsView,
+    FundWithdrawalsView,
     GoalContributionsView,
     SavingsFundView,
     SavingsGoalDetailView,
@@ -37,5 +40,20 @@ urlpatterns = [
         "savings-fund/contributions/",
         FundContributionsView.as_view(),
         name="fund-contributions",
+    ),
+    path(
+        "savings-fund/contributions/<uuid:pk>/",
+        FundContributionDetailView.as_view(),
+        name="fund-contribution-detail",
+    ),
+    path(
+        "savings-fund/movements/",
+        FundMovementsView.as_view(),
+        name="fund-movements",
+    ),
+    path(
+        "savings-fund/withdrawals/",
+        FundWithdrawalsView.as_view(),
+        name="fund-withdrawals",
     ),
 ]

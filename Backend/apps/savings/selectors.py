@@ -21,7 +21,21 @@ STATUS_COMPLETED = "completed"
 STATUS_EXPIRED = "expired"
 STATUSES = (STATUS_IN_PROGRESS, STATUS_COMPLETED, STATUS_EXPIRED)
 
-_TRANSFER = Q(movements__movement_type=Movement.TYPE_SAVINGS_TRANSFER)
+_TRANSFER = Q(
+    movements__movement_type=Movement.TYPE_SAVINGS_TRANSFER,
+    movements__voided_at__isnull=True,
+)
+_WITHDRAWAL = Q(
+    movements__movement_type=Movement.TYPE_SAVINGS_WITHDRAWAL,
+    movements__voided_at__isnull=True,
+)
+_FUND_MOVEMENT = Q(
+    movements__movement_type__in=[
+        Movement.TYPE_SAVINGS_TRANSFER,
+        Movement.TYPE_SAVINGS_WITHDRAWAL,
+    ],
+    movements__voided_at__isnull=True,
+)
 
 
 def goals_queryset(user):
@@ -94,16 +108,33 @@ def goal_progress_percent(goal) -> float:
 
 
 def funds_queryset(user):
-    """Annotated fund of ``user`` (balance and history always derived)."""
+    """Annotated fund of ``user`` (balance and history always derived).
+
+    ``balance`` is deliberately computed in ``fund_balance`` from the two
+    annotated totals: contributions minus withdrawals. Voided movements never
+    participate because the default Movement manager hides them.
+    """
     return SavingsFund.objects.filter(user=user).annotate(
-        balance=Coalesce(
+        total_contributed=Coalesce(
             Sum("movements__amount", filter=_TRANSFER),
             Value(ZERO),
             output_field=DecimalField(max_digits=16, decimal_places=2),
         ),
+        total_withdrawn=Coalesce(
+            Sum("movements__amount", filter=_WITHDRAWAL),
+            Value(ZERO),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
         contributions_count=Count("movements", filter=_TRANSFER),
+        withdrawals_count=Count("movements", filter=_WITHDRAWAL),
         last_contribution_date=Max(
             "movements__movement_date", filter=_TRANSFER
+        ),
+        last_withdrawal_date=Max(
+            "movements__movement_date", filter=_WITHDRAWAL
+        ),
+        last_movement_date=Max(
+            "movements__movement_date", filter=_FUND_MOVEMENT
         ),
     )
 
@@ -114,4 +145,6 @@ def get_fund(user):
 
 
 def fund_balance(fund) -> Decimal:
-    return fund.balance if fund is not None else ZERO
+    if fund is None:
+        return ZERO
+    return fund.total_contributed - fund.total_withdrawn

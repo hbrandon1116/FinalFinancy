@@ -53,7 +53,11 @@ def expenses_by_group(user, start, end) -> dict:
 
 
 def monthly_totals(user, start, end) -> dict:
-    """``{first_day_of_month: {income, expense, savings}}`` for [start, end]."""
+    """``{first_day_of_month: {income, expense, savings...}}`` for [start, end].
+
+    ``savings`` is net (contributions minus withdrawals). The two gross values
+    are also returned so reports can distinguish them.
+    """
     rows = (
         in_range(Movement.objects.filter(user=user), start, end)
         .order_by()
@@ -70,10 +74,20 @@ def monthly_totals(user, start, end) -> dict:
                 Value(ZERO),
                 output_field=_DEC,
             ),
-            savings=Coalesce(
+            savings_contributions=Coalesce(
                 Sum(
                     "amount",
                     filter=Q(movement_type=Movement.TYPE_SAVINGS_TRANSFER),
+                ),
+                Value(ZERO),
+                output_field=_DEC,
+            ),
+            savings_withdrawals=Coalesce(
+                Sum(
+                    "amount",
+                    filter=Q(
+                        movement_type=Movement.TYPE_SAVINGS_WITHDRAWAL
+                    ),
                 ),
                 Value(ZERO),
                 output_field=_DEC,
@@ -84,7 +98,11 @@ def monthly_totals(user, start, end) -> dict:
         row["month"]: {
             "income": row["income"],
             "expense": row["expense"],
-            "savings": row["savings"],
+            "savings": (
+                row["savings_contributions"] - row["savings_withdrawals"]
+            ),
+            "savings_contributions": row["savings_contributions"],
+            "savings_withdrawals": row["savings_withdrawals"],
         }
         for row in rows
     }

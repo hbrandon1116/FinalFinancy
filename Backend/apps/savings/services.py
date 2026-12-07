@@ -1,10 +1,16 @@
-"""Savings goal domain services."""
+"""Savings goal and principal-fund domain services."""
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from rest_framework.exceptions import NotFound
 
-from apps.common.exceptions import ArchivedGoal, DuplicateResource
+from apps.common.exceptions import (
+    ArchivedGoal,
+    DuplicateResource,
+    InsufficientFunds,
+)
 from apps.movements import services as movement_services
+from apps.movements.models import Movement
 
 from . import selectors
 from .models import SavingsFund, SavingsGoal
@@ -105,3 +111,48 @@ def contribute_to_fund(
         description=description,
     )
     return movement, selectors.get_fund(user)
+
+
+def withdraw_from_fund(
+    user, *, amount, description, movement_date=None
+):
+    """Withdraw money from the principal fund.
+
+    The fund row is locked while the balance is validated and the movement is
+    inserted. Two concurrent withdrawals therefore serialize and the second
+    one sees the balance left by the first, preventing overdrafts.
+    """
+    with transaction.atomic():
+        fund, _ = initialize_fund(user)
+        fund = SavingsFund.objects.select_for_update().get(pk=fund.pk)
+        balance = selectors.fund_balance(selectors.get_fund(user))
+        if amount > balance:
+            raise InsufficientFunds()
+        movement = movement_services.create_savings_withdrawal(
+            user,
+            fund=fund,
+            amount=amount,
+            description=description,
+            movement_date=movement_date,
+        )
+    return movement, selectors.get_fund(user)
+
+
+def void_fund_contribution(user, contribution_id):
+    """Annull one of the user's fund contributions (never a withdrawal).
+
+    The row is soft-deleted and remains auditable. The operation is atomic and
+    user-scoped; a second attempt (or another user's id) is reported as 404.
+    """
+    movement = Movement.objects.filter(
+        pk=contribution_id,
+        user=user,
+        savings_fund__user=user,
+        movement_type=Movement.TYPE_SAVINGS_TRANSFER,
+    ).first()
+    if movement is None:
+        raise NotFound("El aporte al fondo no existe.")
+    try:
+        return movement_services.void_fund_transfer(movement)
+    except Movement.DoesNotExist as exc:
+        raise NotFound("El aporte al fondo no existe.") from exc

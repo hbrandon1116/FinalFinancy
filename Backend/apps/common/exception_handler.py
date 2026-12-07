@@ -30,6 +30,15 @@ _MESSAGES = {
     "duplicate_resource": "Ya existe un recurso con esos datos.",
     "resource_in_use": "El recurso está en uso y no puede modificarse.",
     "archived_goal": "La meta de ahorro está archivada.",
+    "insufficient_funds": "El importe supera el saldo disponible del fondo.",
+    "withdrawal_immutable": (
+        "Los retiros del fondo no se pueden editar ni eliminar; son "
+        "inmutables."
+    ),
+    "fund_correction_blocked": (
+        "No se puede anular el aporte porque el saldo actual del fondo es "
+        "menor que el importe del aporte."
+    ),
     "idempotency_conflict": (
         "La clave de idempotencia ya fue utilizada con otros datos."
     ),

@@ -45,9 +45,11 @@ class IdempotencyRecord(UUIDModel):
 
     OPERATION_INCOME_EXPENSE = "create_income_expense"
     OPERATION_SAVINGS_TRANSFER = "create_savings_transfer"
+    OPERATION_SAVINGS_WITHDRAWAL = "create_savings_withdrawal"
     OPERATION_CHOICES = [
         (OPERATION_INCOME_EXPENSE, "Crear ingreso o gasto"),
         (OPERATION_SAVINGS_TRANSFER, "Crear aporte a ahorro"),
+        (OPERATION_SAVINGS_WITHDRAWAL, "Crear retiro del fondo"),
     ]
 
     user = models.ForeignKey(
@@ -79,6 +81,7 @@ class IdempotencyRecord(UUIDModel):
                     operation__in=[
                         "create_income_expense",
                         "create_savings_transfer",
+                        "create_savings_withdrawal",
                     ]
                 ),
                 name="common_idempotency_operation_valid",

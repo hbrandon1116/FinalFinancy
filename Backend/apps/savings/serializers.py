@@ -65,8 +65,13 @@ def fund_payload(fund) -> dict:
             "name": FUND_NAME,
             "initialized": False,
             "balance": money(0),
+            "total_contributed": money(0),
+            "total_withdrawn": money(0),
             "contributions_count": 0,
+            "withdrawals_count": 0,
             "last_contribution_date": None,
+            "last_withdrawal_date": None,
+            "last_movement_date": None,
             "created_at": None,
             "updated_at": None,
         }
@@ -74,11 +79,24 @@ def fund_payload(fund) -> dict:
         "id": str(fund.id),
         "name": FUND_NAME,
         "initialized": True,
-        "balance": money(fund.balance),
+        "balance": money(selectors.fund_balance(fund)),
+        "total_contributed": money(fund.total_contributed),
+        "total_withdrawn": money(fund.total_withdrawn),
         "contributions_count": fund.contributions_count,
+        "withdrawals_count": fund.withdrawals_count,
         "last_contribution_date": (
             fund.last_contribution_date.isoformat()
             if fund.last_contribution_date
+            else None
+        ),
+        "last_withdrawal_date": (
+            fund.last_withdrawal_date.isoformat()
+            if fund.last_withdrawal_date
+            else None
+        ),
+        "last_movement_date": (
+            fund.last_movement_date.isoformat()
+            if fund.last_movement_date
             else None
         ),
         "created_at": fund.created_at.isoformat().replace("+00:00", "Z"),
@@ -87,12 +105,15 @@ def fund_payload(fund) -> dict:
 
 
 def fund_brief(fund) -> dict:
-    """Compact fund block embedded in a fund contribution response."""
+    """Compact fund block embedded in a fund movement response."""
     return {
         "id": str(fund.id),
         "name": FUND_NAME,
-        "balance": money(fund.balance),
+        "balance": money(selectors.fund_balance(fund)),
+        "total_contributed": money(fund.total_contributed),
+        "total_withdrawn": money(fund.total_withdrawn),
         "contributions_count": fund.contributions_count,
+        "withdrawals_count": fund.withdrawals_count,
     }
 
 
@@ -150,3 +171,36 @@ class ContributionInputSerializer(serializers.Serializer):
                 "La descripción debe tener entre 2 y 255 caracteres."
             )
         return value
+
+
+class WithdrawalInputSerializer(serializers.Serializer):
+    """POST /savings-fund/withdrawals/ — amount and mandatory reason."""
+
+    amount = amount_field()
+    description = serializers.CharField(
+        max_length=255, required=True, trim_whitespace=True
+    )
+    movement_date = serializers.DateField(required=False)
+
+    def validate_description(self, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise serializers.ValidationError(
+                "El motivo debe tener entre 2 y 255 caracteres."
+            )
+        return value
+
+    def validate(self, attrs):
+        reject_unknown_fields(
+            self,
+            [
+                "savings_fund_id",
+                "fund_id",
+                "category_id",
+                "savings_goal_id",
+                "user",
+                "movement_type",
+            ],
+            "El retiro se aplica siempre al fondo del usuario autenticado.",
+        )
+        return attrs

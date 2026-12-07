@@ -2,6 +2,7 @@
 
 from django.db import transaction
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.response import Response
 
@@ -12,6 +13,7 @@ from apps.common.money import to_jsonable
 from apps.common.permissions import IsActiveAccount
 
 from . import selectors, services
+from .models import Movement
 from .serializers import (
     MovementCreateSerializer,
     MovementSerializer,
@@ -105,6 +107,11 @@ class MovementDetailView(RetrieveUpdateDestroyAPIView):
         return Response(MovementSerializer(movement).data)
 
     def destroy(self, request, *args, **kwargs):
-        with transaction.atomic():
-            services.delete_movement(self.get_object())
+        movement = self.get_object()
+        try:
+            with transaction.atomic():
+                services.delete_movement(movement)
+        except Movement.DoesNotExist as exc:
+            # Another request annulled it between get_object() and the lock.
+            raise NotFound("El movimiento no existe.") from exc
         return Response(status=status.HTTP_204_NO_CONTENT)

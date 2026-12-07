@@ -32,6 +32,36 @@ class ArchivedGoal(exceptions.APIException):
     default_code = "archived_goal"
 
 
+class InsufficientFunds(exceptions.APIException):
+    """A withdrawal exceeds the current principal-fund balance."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    default_detail = "El importe supera el saldo disponible del fondo."
+    default_code = "insufficient_funds"
+
+
+class WithdrawalImmutable(exceptions.APIException):
+    """Fund withdrawals are append-only and cannot be silently removed."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = (
+        "Los retiros del fondo no se pueden editar ni eliminar; son "
+        "inmutables."
+    )
+    default_code = "withdrawal_immutable"
+
+
+class FundCorrectionBlocked(exceptions.APIException):
+    """Voiding a contribution would leave the fund with a negative balance."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = (
+        "No se puede anular el aporte porque el saldo actual del fondo es "
+        "menor que el importe del aporte."
+    )
+    default_code = "fund_correction_blocked"
+
+
 class IdempotencyKeyRequired(exceptions.APIException):
     status_code = status.HTTP_400_BAD_REQUEST
     default_detail = "El header Idempotency-Key es obligatorio."
