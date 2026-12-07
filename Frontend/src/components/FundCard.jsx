@@ -10,15 +10,19 @@ import { formatearMoneda, formatearFecha } from '../utils/format'
  * @param {object} props
  * @param {object} props.fondo
  * @param {() => void} props.onAportar
+ * @param {() => void} props.onRetirar
  * @param {() => void} props.onVerHistorial
  */
-function FundCard({ fondo, onAportar, onVerHistorial }) {
+function FundCard({ fondo, onAportar, onRetirar, onVerHistorial }) {
   const {
     nombre,
     saldo,
     cantidadAportes = 0,
-    ultimoAporte,
+    cantidadRetiros = 0,
+    ultimoMovimiento,
   } = fondo
+  const cantidadMovimientos = cantidadAportes + cantidadRetiros
+  const sinSaldo = saldo <= 0
 
   return (
     <article className="fund-card" aria-labelledby="fund-card-title">
@@ -55,7 +59,8 @@ function FundCard({ fondo, onAportar, onVerHistorial }) {
           <span className="fund-card__balance-label">Saldo acumulado</span>
           <span className="fund-card__balance">{formatearMoneda(saldo)}</span>
           <span className="fund-card__balance-note">
-            Se descuenta de tu dinero disponible, no de tus gastos.
+            Saldo = aportes - retiros. Se descuenta de tu dinero disponible,
+            no de tus gastos.
           </span>
         </div>
       </div>
@@ -67,9 +72,15 @@ function FundCard({ fondo, onAportar, onVerHistorial }) {
             <dd className="fund-card__stat-value">{cantidadAportes}</dd>
           </div>
           <div className="fund-card__stat">
-            <dt className="fund-card__stat-label">Último aporte</dt>
+            <dt className="fund-card__stat-label">Retiros</dt>
+            <dd className="fund-card__stat-value">{cantidadRetiros}</dd>
+          </div>
+          <div className="fund-card__stat fund-card__stat--wide">
+            <dt className="fund-card__stat-label">Último movimiento</dt>
             <dd className="fund-card__stat-value fund-card__stat-value--date">
-              {ultimoAporte ? formatearFecha(ultimoAporte) : 'Sin aportes'}
+              {ultimoMovimiento
+                ? formatearFecha(ultimoMovimiento)
+                : 'Sin movimientos'}
             </dd>
           </div>
         </dl>
@@ -80,10 +91,36 @@ function FundCard({ fondo, onAportar, onVerHistorial }) {
             className="fund-card__btn fund-card__btn--details"
             onClick={onVerHistorial}
           >
-            Ver historial
-            {cantidadAportes > 0 && (
-              <span className="fund-card__count">({cantidadAportes})</span>
+            Historial
+            {cantidadMovimientos > 0 && (
+              <span className="fund-card__count">({cantidadMovimientos})</span>
             )}
+          </button>
+          <button
+            type="button"
+            className="fund-card__btn fund-card__btn--withdraw"
+            onClick={onRetirar}
+            disabled={sinSaldo}
+            title={
+              sinSaldo
+                ? 'No hay saldo disponible para retirar.'
+                : 'Retirar dinero del fondo'
+            }
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>Retirar</span>
           </button>
           <button
             type="button"
@@ -104,7 +141,7 @@ function FundCard({ fondo, onAportar, onVerHistorial }) {
               <line x1="12" y1="5" x2="12" y2="19" />
               <line x1="5" y1="12" x2="19" y2="12" />
             </svg>
-            <span>Aportar al fondo</span>
+            <span>Aportar</span>
           </button>
         </div>
       </div>

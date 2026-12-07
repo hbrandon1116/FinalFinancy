@@ -6,6 +6,7 @@ import {
   aporteDesdeApi,
   fondoDesdeApi,
   metaDesdeApi,
+  movimientoFondoDesdeApi,
 } from '../services/adapters'
 import { useMovimientos } from '../hooks/useMovimientos'
 import { aFechaInput } from '../utils/format'
@@ -16,7 +17,8 @@ import { aFechaInput } from '../utils/format'
  * Metas de ahorro, sus aportes y el fondo principal, desde la API. El ahorrado,
  * restante, progreso y estado de las metas se derivan en el backend de los
  * movimientos `savings_transfer`; "eliminar" una meta la archiva (conserva el
- * historial). El fondo principal es independiente: no tiene meta ni plazo.
+ * historial). El fondo principal es independiente: no tiene meta ni plazo y
+ * registra aportes (anulables) y retiros (inmutables).
  */
 export function AhorroProvider({ children }) {
   const { invalidar } = useMovimientos()
@@ -24,9 +26,9 @@ export function AhorroProvider({ children }) {
   const [resumenApi, setResumenApi] = useState(null)
   const [fondoApi, setFondoApi] = useState(() => fondoDesdeApi(null))
   const [recarga, setRecarga] = useState(0)
-  // Historiales de aportes: se piden solo al abrir un detalle (no en la carga).
+  // Historiales: se piden solo al abrir un detalle (no en la carga).
   const [aportesMetas, setAportesMetas] = useState({})
-  const [aportesFondo, setAportesFondo] = useState([])
+  const [movimientosFondo, setMovimientosFondo] = useState([])
 
   // Carga: 1 petición para las metas (ya trae contributions_count) y 1-2 para
   // el fondo. Los ingresos/gastos normales no alteran el ahorro, por lo que
@@ -72,11 +74,11 @@ export function AhorroProvider({ children }) {
     }
   }, [])
 
-  /** Carga el historial de aportes del fondo (al abrir su historial). */
-  const cargarAportesFondo = useCallback(async () => {
+  /** Carga el historial combinado de aportes y retiros del fondo. */
+  const cargarMovimientosFondo = useCallback(async () => {
     try {
-      const r = await fondosApi.aportes()
-      setAportesFondo(r.results.map(aporteDesdeApi))
+      const r = await fondosApi.movimientos()
+      setMovimientosFondo(r.results.map(movimientoFondoDesdeApi))
     } catch {
       // Sin historial si falla la carga.
     }
@@ -88,8 +90,8 @@ export function AhorroProvider({ children }) {
   )
 
   const fondo = useMemo(
-    () => ({ ...fondoApi, aportes: aportesFondo }),
-    [fondoApi, aportesFondo],
+    () => ({ ...fondoApi, movimientos: movimientosFondo }),
+    [fondoApi, movimientosFondo],
   )
 
   const refrescar = useCallback(() => {
@@ -185,6 +187,42 @@ export function AhorroProvider({ children }) {
     [refrescar],
   )
 
+  const registrarRetiroFondo = useCallback(
+    async ({ valor, fecha, descripcion }) => {
+      try {
+        await fondosApi.retirar({
+          amount: Number(valor).toFixed(2),
+          description: (descripcion || '').trim(),
+          movement_date: aFechaInput(fecha),
+        })
+        refrescar()
+        return { ok: true }
+      } catch (error) {
+        return {
+          ok: false,
+          error: mensajeDeError(error, 'No se pudo registrar el retiro del fondo.'),
+        }
+      }
+    },
+    [refrescar],
+  )
+
+  const anularAporteFondo = useCallback(
+    async (id) => {
+      try {
+        await fondosApi.anularAporte(id)
+        refrescar()
+        return { ok: true }
+      } catch (error) {
+        return {
+          ok: false,
+          error: mensajeDeError(error, 'No se pudo anular el aporte al fondo.'),
+        }
+      }
+    },
+    [refrescar],
+  )
+
   const resumenMetas = useMemo(
     () => ({
       totalAcumulado: Number(resumenApi?.total_saved) || 0,
@@ -207,8 +245,10 @@ export function AhorroProvider({ children }) {
       eliminarMeta,
       registrarAporte,
       registrarAporteFondo,
+      registrarRetiroFondo,
+      anularAporteFondo,
       cargarAportesMeta,
-      cargarAportesFondo,
+      cargarMovimientosFondo,
       versionAportes: recarga,
     }),
     [
@@ -220,8 +260,10 @@ export function AhorroProvider({ children }) {
       eliminarMeta,
       registrarAporte,
       registrarAporteFondo,
+      registrarRetiroFondo,
+      anularAporteFondo,
       cargarAportesMeta,
-      cargarAportesFondo,
+      cargarMovimientosFondo,
       recarga,
     ],
   )

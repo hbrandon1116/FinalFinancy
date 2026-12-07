@@ -6,7 +6,9 @@
 > generadas en el repositorio y se validaron aplicándolas en un PostgreSQL 15
 > efímero de pruebas; su aplicación en Supabase es un paso operativo pendiente y
 > no se ejecutó desde este repositorio. El esquema descrito aquí es el que crean
-> esas migraciones.
+> esas migraciones. La suite vigente tiene **205 pruebas** contra PostgreSQL 15
+> efímero, incluidas 43 del fondo principal (17 previas + 26 de anulación y
+> retiros).
 > Base de datos objetivo: **PostgreSQL 15+**, Django 5.x y Django REST Framework.
 > Las decisiones de este documento son la referencia canónica para el contrato de
 > API y las reglas de negocio.
@@ -19,11 +21,12 @@ backend Django tiene settings separados para desarrollo, pruebas y producción;
 la autenticación JWT con cookies y CSRF y las entidades financieras están
 implementadas.
 
-Este diseño cubre seis entidades de negocio y una tabla de infraestructura:
+Este diseño cubre siete entidades de negocio y una tabla de infraestructura:
 
 - `User`: usuario propietario de todos los datos financieros.
 - `Category`: categoría de ingreso o gasto, siempre perteneciente a un usuario.
-- `Movement`: ingreso, gasto o transferencia a una meta o al fondo principal.
+- `Movement`: ingreso, gasto, transferencia a una meta o al fondo principal, o
+  retiro del fondo principal.
 - `Budget`: límite mensual de gasto por categoría.
 - `SavingsGoal`: meta de ahorro.
 - `SavingsFund`: fondo principal de ahorro, uno por usuario, sin objetivo ni fecha
@@ -34,7 +37,11 @@ Este diseño cubre seis entidades de negocio y una tabla de infraestructura:
 La entidad `Movement` es la **única fuente de verdad** de los movimientos
 financieros. Los aportes a metas y al fondo principal **no** se guardan en una
 tabla independiente: son `Movement` de tipo `savings_transfer` asociados a
-exactamente una `SavingsGoal` o a un `SavingsFund`.
+exactamente una `SavingsGoal` o a un `SavingsFund`. Los retiros del fondo son
+`Movement` de tipo `savings_withdrawal` asociados únicamente al fondo. No se
+borran filas financieras: `voided_at` marca una anulación lógica y el manager
+por defecto excluye esas filas de todos los cálculos; `all_objects` conserva la
+auditoría.
 
 ### 1.1 Estado de implementación
 
@@ -43,11 +50,11 @@ exactamente una `SavingsGoal` o a un `SavingsFund`.
 | `User` (`users.User`) | Implementado; migración `users/0001_initial.py`. |
 | `UUIDModel`, `TimeStampedModel`, `BaseModel` | Implementados como modelos abstractos; no crean tablas. |
 | `full_name` | Validación y normalización implementadas; constraint incluida en la migración y validada en PostgreSQL de pruebas. |
-| `Category`, `SavingsGoal`, `SavingsFund`, `Movement`, `Budget` | Implementados con migraciones iniciales. `SavingsFund` y la FK `Movement.savings_fund` se añaden en migraciones `0002`. |
-| `IdempotencyRecord` | Implementado; protege las creaciones financieras. |
-| Endpoints de negocio | Implementados en `/api/v1/` (autenticación, perfil, categorías, movimientos, presupuestos, metas, fondo, dashboard y reportes). |
-| Tests | 179 pruebas del backend ejecutadas en PostgreSQL 15 efímero; incluyen 17 pruebas específicas del fondo. Frontend con `lint` y `build` correctos. |
-| Migraciones | Todas generadas: `users/0001`, `categories/0001`, `savings/0001` y `0002`, `movements/0001` y `0002`, `budgets/0001`, `common/0001`. No se aplicaron a Supabase desde este repositorio. |
+| `Category`, `SavingsGoal`, `SavingsFund`, `Movement`, `Budget` | Implementados con migraciones iniciales. `SavingsFund` y la FK `Movement.savings_fund` se añaden en `savings/0002`. La anulación lógica y los retiros se añaden en `movements/0003`. |
+| `IdempotencyRecord` | Implementado; protege las creaciones financieras, incluidos los retiros del fondo (`common/0002`). |
+| Endpoints de negocio | Implementados en `/api/v1/` (autenticación, perfil, categorías, movimientos, presupuestos, metas, fondo con aportes/retiros, dashboard y reportes). |
+| Tests | 205 pruebas del backend ejecutadas en PostgreSQL 15 efímero; incluyen 43 pruebas específicas del fondo. Frontend con `lint` y `build` correctos. |
+| Migraciones | Todas generadas: `users/0001`, `categories/0001`, `savings/0001` y `0002`, `movements/0001`, `0002` y `0003`, `budgets/0001`, `common/0001` y `0002`. No se aplicaron a Supabase desde este repositorio. |
 
 La secuencia de creación de tablas y sus dependencias se detalla en §3.2. Las
 constraints descritas están incluidas en las migraciones y se validaron en el
@@ -67,7 +74,7 @@ siguen el procedimiento de migración correspondiente.
 | Moneda | COP como única moneda del MVP. No se modela multimoneda ni tipo de cambio. |
 | Nombres | Tablas `app_modelo` (convención Django); columnas, modelos y variables del backend en inglés y `snake_case`. Los nombres de categorías y metas son datos de usuario y pueden estar en español. La API también usa nombres en inglés; el frontend traduce mediante una capa de adaptación. |
 | Nombres de categorías/metas | Se guardan con `TRIM`; la unicidad es insensible a mayúsculas/minúsculas. |
-| Borrado | Los datos financieros históricos no se eliminan en cascada. Se usa `PROTECT`, archivo lógico o baja de cuenta controlada. |
+| Borrado | Los datos financieros históricos no se eliminan en cascada. Se usa `PROTECT`, archivo lógico, anulación lógica (`Movement.voided_at`) o baja de cuenta controlada. |
 | Auditoría | `created_at` y `updated_at` en las entidades de negocio; `created_at`/`expires_at` en la tabla de idempotencia. |
 | Multi-tenencia | Cada fila de negocio tiene `user_id`. Toda consulta se filtra por el usuario autenticado. |
 
@@ -96,7 +103,7 @@ erDiagram
     CATEGORY |o--o{ MOVEMENT : "clasifica"
     CATEGORY ||--o{ BUDGET : "limita"
     SAVINGS_GOAL |o--o{ MOVEMENT : "recibe transferencias"
-    SAVINGS_FUND |o--o{ MOVEMENT : "recibe aportes"
+    SAVINGS_FUND |o--o{ MOVEMENT : "recibe aportes y retiros"
 
     USER {
         uuid id PK
@@ -131,6 +138,7 @@ erDiagram
         numeric amount
         varchar description
         date movement_date
+        timestamptz voided_at "nullable"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -186,7 +194,11 @@ erDiagram
 - Un **movimiento** pertenece a un usuario y, según su tipo:
   - ingreso/gasto → exactamente una categoría, sin meta ni fondo;
   - transferencia a ahorro → exactamente una meta **o** el fondo principal, sin
-    categoría. Nunca ambas ni ninguna.
+    categoría. Nunca ambas ni ninguna;
+  - retiro del fondo → exactamente el fondo principal, sin categoría ni meta.
+- Un **movimiento anulado** conserva la fila y su contenido, pero `voided_at` no
+  es `NULL`; el manager por defecto lo excluye de listados, saldos y reportes.
+  Solo se anulan movimientos que no sean retiros; los retiros son inmutables.
 - Un **presupuesto** relaciona un usuario, una categoría de gasto y un mes.
   No existe FK directa `Budget → Movement`; el consumo se calcula por
   usuario + categoría + rango mensual.
@@ -196,11 +208,13 @@ erDiagram
   `deadline`; `archived_at` es un archivo separado. No se guardan como columnas
   duplicadas.
 - Un **fondo principal** pertenece a un solo usuario, no tiene objetivo, fecha
-  límite, progreso ni saldo almacenado. Su saldo, número de aportes y última
-  fecha de aporte se derivan de sus movimientos `savings_transfer`.
+  límite, progreso ni saldo almacenado. Su saldo, número de aportes, número de
+  retiros y fechas se derivan de sus movimientos `savings_transfer` y
+  `savings_withdrawal`.
 - Un **registro de idempotencia** pertenece a un usuario y garantiza que un
-  reintento de una creación financiera no duplique el movimiento. Es una tabla de
-  infraestructura, no una entidad financiera.
+  reintento de una creación financiera no duplique el movimiento. Cubre
+  ingresos/gastos, aportes y retiros. Es una tabla de infraestructura, no una
+  entidad financiera.
 
 ### 3.2 Orden de creación de tablas y dependencias
 
@@ -213,9 +227,9 @@ respetar las FK y poder probar cada fase se usa esta secuencia:
 | 2 | `categories_category` (`Category`) | `users_user`. | Migración de `categories` posterior a `users`. |
 | 3 | `savings_savingsgoal` (`SavingsGoal`) | `users_user`. | Migración de `savings` posterior a `users`. |
 | 4 | `savings_savingsfund` (`SavingsFund`) | `users_user`. | `savings/0002_savingsfund`, posterior a `savings/0001`. |
-| 5 | `movements_movement` (`Movement`) y `common_idempotencyrecord` | `users_user`, `categories_category`, `savings_savingsgoal` y `savings_savingsfund`. `IdempotencyRecord` solo referencia `User`; no tiene FK a `Movement`. | Migraciones de `movements` (incluida `0002_movement_savings_fund`) y `common`, después de categorías y ahorro. |
+| 5 | `movements_movement` (`Movement`) y `common_idempotencyrecord` | `users_user`, `categories_category`, `savings_savingsgoal` y `savings_savingsfund`. `IdempotencyRecord` solo referencia `User`; no tiene FK a `Movement`. | Migraciones de `movements` (`0002_movement_savings_fund`, `0003_remove_movement_movements_type_valid_and_more`) y `common` (`0001`, `0002`), después de categorías y ahorro. |
 | 6 | `budgets_budget` (`Budget`) | `users_user` y `categories_category` para el esquema. Su consumo de lectura usa `movements_movement`, aunque no exista FK directa. | Migración de `budgets` posterior a `categories`; los selectores se prueban con movimientos ya creados. |
-| 7 | Aportes a metas y al fondo | `movements_movement`, `savings_savingsgoal` y `savings_savingsfund`. No crean tabla propia. | Sin migración adicional: la FK `Movement.savings_fund` ya está en `movements/0002`. |
+| 7 | Aportes y retiros del fondo; aportes a metas | `movements_movement`, `savings_savingsgoal` y `savings_savingsfund`. No crean tabla propia. | Sin migración adicional: los tipos y la forma están en `movements/0003`. |
 | 8 | Dashboard, reportes y analítica | Todos los modelos anteriores; no crean tablas. | Sin migración. |
 
 Las migraciones son incrementales y respetan esta dependencia. Generar
@@ -390,8 +404,10 @@ calcula con los `Movement` de tipo `savings_transfer`.
 
 ### 4.3 `Movement` (`movements_movement`)
 
-Registro financiero inmutable en su tipo. Es la fuente de verdad para dashboard,
-presupuestos, metas, fondo principal y reportes.
+Registro financiero con tipo inmutable y anulación lógica. Es la fuente de verdad
+para dashboard, presupuestos, metas, fondo principal y reportes. La API nunca
+borra físicamente una fila: `DELETE` marca `voided_at` y la fila deja de
+participar en los cálculos; los retiros no se pueden anular ni editar.
 
 **Canal de creación**
 
@@ -399,11 +415,13 @@ presupuestos, metas, fondo principal y reportes.
 - `savings_transfer` se crea únicamente con
   `POST /api/v1/savings-goals/{id}/contributions/` (meta) o
   `POST /api/v1/savings-fund/contributions/` (fondo principal).
-- No existe una tabla de aportes: el aporte es un `Movement` de tipo
-  `savings_transfer` con `category_id = NULL` y exactamente una de
-  `savings_goal_id` o `savings_fund_id`.
-- La edición y eliminación de cualquier movimiento se hacen por
-  `/api/v1/movements/{id}/`, incluidos los aportes ya creados.
+- `savings_withdrawal` se crea únicamente con
+  `POST /api/v1/savings-fund/withdrawals/`, con importe y motivo obligatorios.
+- No existe una tabla de aportes ni de retiros: ambos son `Movement`.
+- La edición de movimientos se hace por `/api/v1/movements/{id}/`; los retiros
+  responden `409 withdrawal_immutable`. La anulación usa
+  `DELETE /movements/{id}/` o, para aportes al fondo,
+  `DELETE /savings-fund/contributions/{id}/`.
 
 | Columna | Tipo PostgreSQL | Nulo | Default | Restricciones / notas |
 | --- | --- | --- | --- | --- |
@@ -412,10 +430,11 @@ presupuestos, metas, fondo principal y reportes.
 | `category_id` | `uuid` | Sí | `NULL` | FK → `categories_category.id`, `ON DELETE PROTECT`. Obligatoria para ingreso/gasto; `NULL` para transferencia. |
 | `savings_goal_id` | `uuid` | Sí | `NULL` | FK → `savings_savingsgoal.id`, `ON DELETE PROTECT`. Obligatoria para transferencia a una meta; `NULL` en los demás casos. |
 | `savings_fund_id` | `uuid` | Sí | `NULL` | FK → `savings_savingsfund.id`, `ON DELETE PROTECT`. Obligatoria para transferencia al fondo; `NULL` en los demás casos. |
-| `movement_type` | `varchar(20)` | No | — | `CHECK IN ('income', 'expense', 'savings_transfer')`. |
+| `movement_type` | `varchar(20)` | No | — | `CHECK IN ('income', 'expense', 'savings_transfer', 'savings_withdrawal')`. |
 | `amount` | `numeric(14,2)` | No | — | `CHECK (amount > 0)`. Django `DecimalField(max_digits=14, decimal_places=2)`. Siempre positivo; el signo se deriva del tipo. |
-| `description` | `varchar(255)` | No | — | `TRIM`, mínimo 2 caracteres. Para aportes puede autogenerarse si se omite. |
+| `description` | `varchar(255)` | No | — | `TRIM`, mínimo 2 caracteres. Para aportes puede autogenerarse si se omite; en retiros es obligatoria y funciona como motivo. |
 | `movement_date` | `date` | No | — | Fecha contable usada en presupuestos y reportes. Si se omite, la asigna el servicio con la fecha de negocio en `America/Bogota`; no se usa un `DEFAULT CURRENT_DATE` de PostgreSQL, que dependería de la zona horaria del servidor. |
+| `voided_at` | `timestamptz` | Sí | `NULL` | Anulación lógica. `NULL` = activo. No se expone en el `MovementResource`; `Movement.all_objects` permite auditar. |
 | `created_at` | `timestamptz` | No | `now()` | Orden de captura. |
 | `updated_at` | `timestamptz` | No | `now()` | — |
 
@@ -439,25 +458,36 @@ CHECK (
       (savings_goal_id IS NULL AND savings_fund_id IS NOT NULL)
     )
   )
+  OR
+  (
+    movement_type = 'savings_withdrawal'
+    AND category_id IS NULL
+    AND savings_goal_id IS NULL
+    AND savings_fund_id IS NOT NULL
+  )
 )
 ```
 
 Esto garantiza a nivel de base de datos que una transferencia a ahorro **no puede**
 tener una categoría de gasto y que tiene **exactamente un destino**: una meta o
-el fondo principal, nunca ambos ni ninguno. Por tanto, es imposible que entre en
-un presupuesto o en el total de gastos por categoría.
+el fondo principal, nunca ambos ni ninguno. El retiro siempre pertenece al fondo
+principal y no puede tener categoría ni meta. Por tanto, es imposible que
+cualquiera de estos tipos entre en un presupuesto o en el total de gastos por
+categoría.
 
 **Otras restricciones**
 
-- `CHECK (movement_type IN ('income', 'expense', 'savings_transfer'))`.
+- `CHECK (movement_type IN ('income', 'expense', 'savings_transfer', 'savings_withdrawal'))`.
 - `CHECK (amount > 0 AND amount = ROUND(amount, 2))`.
 - La categoría debe pertenecer al mismo usuario que el movimiento y su `kind`
   debe coincidir: `income → income`, `expense → expense`. Esto se valida en el
   servicio y en el serializer; ver §6.2 para el refuerzo opcional en PostgreSQL.
 - La meta o el fondo deben pertenecer al mismo usuario. La meta no puede estar
   archivada al crear una transferencia.
-- `movement_type` es inmutable después de crear el movimiento. Para corregir un
-  tipo se elimina y se crea de nuevo; así se evita reinterpretar historia.
+- `movement_type` es inmutable después de crear el movimiento. Un retiro no se
+  edita ni se anula; un aporte puede anularse con `voided_at` si el saldo del
+  fondo sigue siendo suficiente. Para corregir el tipo de un ingreso/gasto o de
+  un aporte se anula y se crea otro movimiento.
 
 **Índices**
 
@@ -470,15 +500,38 @@ un presupuesto o en el total de gastos por categoría.
 | `(user_id, savings_goal_id)` | Filtro de aportes por meta y usuario. |
 | `(savings_fund_id, movement_date)` | Historial del fondo principal. |
 
+El filtro `voided_at IS NULL` forma parte de todas las consultas de negocio; los
+índices anteriores siguen cubriendo el acceso por usuario/fecha/destino. No se
+crea un índice parcial adicional para el MVP porque el volumen esperado no lo
+justifica; si la tabla crece, un índice parcial por rango de fechas activo es la
+mejora natural.
+
+**Anulación lógica y retiros**
+
+- `DELETE /api/v1/movements/{id}/` y
+  `DELETE /api/v1/savings-fund/contributions/{id}/` fijan `voided_at`; no
+  ejecutan `DELETE` SQL. La fila y su historial se conservan para auditoría.
+- Un retiro (`savings_withdrawal`) no se puede editar ni eliminar: la API
+  responde `409 withdrawal_immutable`. Es un registro append-only.
+- Anular un aporte al fondo requiere que el saldo actual del fondo sea suficiente
+  para cubrir el importe que se quita; si el retiro ya consumió ese dinero, la
+  operación responde `409 fund_correction_blocked` en lugar de dejar un saldo
+  negativo. La comprobación y la actualización se hacen bajo el mismo bloqueo de
+  la fila `SavingsFund` que usan los retiros.
+- Los aportes a metas también se anulan lógicamente mediante el endpoint
+  genérico; el progreso se recalcula porque el manager por defecto excluye la
+  fila.
+
 **Duplicados e idempotencia**
 
 No se impone unicidad financiera: dos compras iguales el mismo día pueden ser
 legítimas. El doble envío por reintento se evita con `Idempotency-Key` en
 `POST /movements/` (solo `income`/`expense`),
-`POST /savings-goals/{id}/contributions/` y
-`POST /savings-fund/contributions/` (solo `savings_transfer`); la tabla
-`IdempotencyRecord` (§4.6) garantiza una única creación por usuario y clave.
-Sin esa clave no se crea un movimiento desde esos endpoints.
+`POST /savings-goals/{id}/contributions/`,
+`POST /savings-fund/contributions/` y
+`POST /savings-fund/withdrawals/`; la tabla `IdempotencyRecord` (§4.6) garantiza
+una única creación por usuario y clave. Sin esa clave no se crea un movimiento
+desde esos endpoints.
 
 ### 4.4 `Budget` (`budgets_budget`)
 
@@ -566,7 +619,8 @@ progress_percent  = target_amount > 0 ? (saved_amount / target_amount) * 100 : 0
 Se permite sobreahorro (aportar más allá del objetivo); el porcentaje puede
 superar 100. La API devuelve el porcentaje real y la UI puede limitar solo la
 representación visual. La meta admite aportes aunque ya esté completada, siempre
-que no esté archivada. No existen retiros de ahorro en el MVP.
+que no esté archivada. Las metas no admiten retiros: los únicos retiros del MVP
+pertenecen al fondo principal y se modelan con `savings_withdrawal`.
 
 **Fecha límite**
 
@@ -589,7 +643,7 @@ un estado intermedio persistido ni una promesa de respuesta 409 de
 | `id` | `uuid` | No | `uuid4()` | PK. |
 | `user_id` | `uuid` | No | — | FK → `users_user.id`, `ON DELETE PROTECT`. Aísla las claves por usuario. |
 | `idempotency_key` | `uuid` | No | — | Valor del header `Idempotency-Key`, validado como UUID. |
-| `operation` | `varchar(40)` | No | — | `CHECK IN ('create_income_expense', 'create_savings_transfer')`. |
+| `operation` | `varchar(40)` | No | — | `CHECK IN ('create_income_expense', 'create_savings_transfer', 'create_savings_withdrawal')`. |
 | `request_fingerprint` | `char(64)` | No | — | SHA-256 hexadecimal del método, operación, ruta normalizada y cuerpo canónico. |
 | `response_status` | `smallint` | No | — | Código HTTP de la respuesta exitosa (`200–299`). |
 | `response_body` | `jsonb` | No | — | Respuesta original serializada para reproducirla. |
@@ -601,7 +655,7 @@ un estado intermedio persistido ni una promesa de respuesta 409 de
 - `UNIQUE (user_id, idempotency_key)`: una clave solo puede identificar una
   creación por usuario. La misma clave de otro usuario es independiente.
 - `CHECK (expires_at > created_at)`.
-- `CHECK (operation IN ('create_income_expense', 'create_savings_transfer'))`.
+- `CHECK (operation IN ('create_income_expense', 'create_savings_transfer', 'create_savings_withdrawal'))`.
 - `CHECK (response_status BETWEEN 200 AND 299)`.
 - `CHECK (jsonb_typeof(response_body) = 'object')`.
 - No se almacenan respuestas de error de validación ni errores 500. Solo se
@@ -646,7 +700,7 @@ transacción rota.
 
 Fondo principal de ahorro del usuario. Es independiente de las metas: no tiene
 `target_amount`, `deadline`, progreso, estado ni saldo máximo. Cada usuario
-puede tener como máximo un fondo.
+puede tener como máximo un fondo. Su saldo es la suma de aportes menos retiros.
 
 | Columna | Tipo PostgreSQL | Nulo | Default | Restricciones / notas |
 | --- | --- | --- | --- | --- |
@@ -659,13 +713,13 @@ puede tener como máximo un fondo.
 
 - `UNIQUE (user_id)`: un solo fondo por usuario. La creación concurrente se
   arbitra con esta restricción; el perdedor relee el fondo confirmado.
-- `ON DELETE PROTECT` desde `Movement`: un fondo con aportes no se borra
-  físicamente. No existe endpoint de borrado del fondo.
-- No almacena `balance`, `contributions_count` ni `last_contribution_date`; se
-  calculan con `SUM`, `COUNT` y `MAX` sobre sus movimientos
-  `savings_transfer`. Así `Movement` sigue siendo la única fuente de verdad.
+- `ON DELETE PROTECT` desde `Movement`: un fondo con aportes o retiros no se
+  borra físicamente. No existe endpoint de borrado del fondo.
+- No almacena `balance`, totales ni contadores; se calculan con `SUM`, `COUNT` y
+  `MAX` sobre sus movimientos activos (`voided_at IS NULL`). Así `Movement` sigue
+  siendo la única fuente de verdad.
 
-**Ciclo de vida**
+**Ciclo de vida y movimientos**
 
 - `GET /savings-fund/` devuelve una representación con `initialized=false` y
   saldo `0.00` si el usuario aún no tiene fila; no crea nada.
@@ -673,7 +727,13 @@ puede tener como máximo un fondo.
   `200` en llamadas posteriores.
 - El primer aporte también inicializa el fondo de forma perezosa, dentro de la
   misma operación, para que ningún movimiento quede sin fondo.
-- No hay retiros en el MVP.
+- Un aporte (`savings_transfer`) puede anularse lógicamente; deja de contar en el
+  saldo y en los reportes, pero la fila permanece en `all_objects`.
+- Un retiro (`savings_withdrawal`) es append-only y exige `amount > 0` y
+  `amount <= balance`; el servicio bloquea la fila del fondo para impedir
+  sobregiros concurrentes. No se puede editar ni anular por la API.
+- El saldo del fondo no se usa como saldo bancario ni como dinero disponible: es
+  una earmark de aportes netos.
 
 **Índices**
 
@@ -688,7 +748,7 @@ puede tener como máximo un fondo.
 | `User → Movement` | 1:N | `Movement.user_id` | `PROTECT`; baja de cuenta controlada. |
 | `User → Budget` | 1:N | `Budget.user_id` | `PROTECT`; baja de cuenta controlada. |
 | `User → SavingsGoal` | 1:N | `SavingsGoal.user_id` | `PROTECT`; en operación normal se archiva. |
-| `User → SavingsFund` | 1:1 | `SavingsFund.user_id` (`UNIQUE`) | `PROTECT`; no se borra el fondo con aportes. |
+| `User → SavingsFund` | 1:1 | `SavingsFund.user_id` (`UNIQUE`) | `PROTECT`; no se borra el fondo con aportes o retiros. |
 | `User → IdempotencyRecord` | 1:N | `IdempotencyRecord.user_id` | `PROTECT`; los registros expiran a las 24 h. |
 | `Category → Movement` | 1:N | `Movement.category_id`, `PROTECT` | No se borra categoría en uso. |
 | `Category → Budget` | 1:N | `Budget.category_id`, `PROTECT` | No se borra categoría con presupuestos. |

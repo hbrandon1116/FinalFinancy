@@ -35,7 +35,11 @@ export function MovimientosProvider({ children }) {
         setCategorias(cats.results.map(categoriaDesdeApi))
         setMovimientos(
           movs.results
-            .filter((m) => m.movement_type !== 'savings_transfer')
+            .filter(
+              (m) =>
+                m.movement_type !== 'savings_transfer' &&
+                m.movement_type !== 'savings_withdrawal',
+            )
             .map(movimientoDesdeApi),
         )
         setErrorCarga(null)

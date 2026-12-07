@@ -3,7 +3,7 @@
 > Estado: **arquitectura vigente del MVP; implementada y validada en PostgreSQL**.
 > La autenticación, los modelos financieros (categorías, movimientos,
 > presupuestos, metas, fondo principal e idempotencia) y los endpoints están
-> implementados. La suite del backend (179 pruebas) se ejecutó contra un
+> implementados. La suite del backend (205 pruebas) se ejecutó contra un
 > PostgreSQL 15 efímero, incluidas las constraints y transacciones; el frontend
 > pasa `lint` y `build`. Las migraciones están generadas y validadas en pruebas;
 > su aplicación en Supabase es un paso operativo pendiente.
@@ -17,12 +17,12 @@
 | --- | --- |
 | `Backend/` | Proyecto Django 5.2 + Django REST Framework existente, con `manage.py`, settings separados (`base`, `dev`, `test`, `prod`), dependencias fijadas y estructura por apps. |
 | Modelos implementados | `users.User`, `Category`, `Movement`, `Budget`, `SavingsGoal`, `SavingsFund`, `IdempotencyRecord` y los modelos abstractos `UUIDModel`, `TimeStampedModel` y `BaseModel`. |
-| Migraciones | Todas las migraciones iniciales están generadas, más `savings/0002_savingsfund` y `movements/0002_movement_savings_fund`. Se aplicaron y validaron en PostgreSQL 15 efímero; no se aplicaron a Supabase desde este repositorio. |
+| Migraciones | Todas las migraciones iniciales están generadas, más `savings/0002_savingsfund`, `movements/0002_movement_savings_fund`, `movements/0003_remove_movement_movements_type_valid_and_more` (anulación lógica y retiros) y `common/0002_...` (operación de retiro). Se aplicaron y validaron en PostgreSQL 15 efímero; no se aplicaron a Supabase desde este repositorio. |
 | `full_name` | La restricción `users_user_full_name_valid` está declarada, incluida en la migración y validada en PostgreSQL de pruebas. |
 | Autenticación | Login, refresh rotativo, logout, CSRF explícito, registro, perfil y gestión de cuenta implementados con cookies `HttpOnly` y blacklist. |
-| API | `config/urls.py` monta `/api/v1/` y publica los 38 endpoints del contrato: autenticación, perfil, categorías, movimientos, presupuestos, metas, fondo principal, dashboard y reportes. |
+| API | `config/urls.py` monta `/api/v1/` y publica los 41 endpoints del contrato: autenticación, perfil, categorías, movimientos, presupuestos, metas, fondo principal (aportes, retiros e historial), dashboard y reportes. |
 | Errores | `apps/common/exception_handler.py` está implementado y normaliza los errores; conserva los códigos de contrato declarados por las excepciones. |
-| Tests | 179 pruebas del backend ejecutadas con PostgreSQL 15 efímero, incluidas las pruebas de API con `APIClient` y las 17 del fondo principal. Frontend con `npm run lint` y `npm run build` correctos. |
+| Tests | 205 pruebas del backend ejecutadas con PostgreSQL 15 efímero, incluidas las pruebas de API con `APIClient` y las 43 del fondo principal. Frontend con `npm run lint` y `npm run build` correctos. |
 | Frontend | React 19 + Vite 8 + React Router 7, conectado a la API. |
 | Módulos UI | Login, Registro, Dashboard, Movimientos, Presupuestos, Ahorro, Reportes y Ajustes. |
 | Estado del frontend | Contextos conectados a la API (`MovimientosContext`, `PresupuestosContext`, `AhorroContext`) con una capa de adaptadores. |
@@ -31,14 +31,16 @@
 | URL base actual | `http://localhost:8000/api/v1` por defecto (`VITE_API_URL`). |
 | Autenticación del frontend | Login/registro reales, access token en memoria y recuperación de sesión con refresh cookie. |
 | Documentación existente | `Frontend/docs/documentacion-sprints.md` (sprints del frontend). |
-| Ahorro en el frontend | Metas y fondo principal tienen UI separada; ambos consumen movimientos `savings_transfer` del backend. |
+| Ahorro en el frontend | Metas y fondo principal tienen UI separada; el fondo consume aportes y retiros, muestra historial combinado y permite anular solo aportes. |
 
 Integración frontend/backend resultante:
 
-1. El frontend distingue gastos de transferencias de ahorro; la API conserva esa
-   semántica: `savings_transfer` no es gasto, tanto para metas como para el fondo.
-2. El Dashboard consume `available_money` del backend, que resta los aportes a
-   metas y al fondo; no recalcula el disponible a partir de una página.
+1. El frontend distingue gastos, aportes y retiros de ahorro; la API conserva
+   esa semántica: ni `savings_transfer` ni `savings_withdrawal` son gasto, y el
+   retiro solo pertenece al fondo principal.
+2. El Dashboard consume `available_money` del backend, que resta los aportes
+   netos (aportes − retiros) a metas y fondo; no recalcula el disponible a partir
+   de una página.
 3. Los IDs son UUID en todos los recursos y las claves de React usan string.
 4. Los nombres en español se traducen en `services/adapters.js`; el contrato
    mantiene `snake_case` en inglés.
@@ -65,15 +67,20 @@ Integración frontend/backend resultante:
 - Endpoints de perfil, cambio de contraseña, desactivación y anonimización.
 - Registro completo con categorías predeterminadas y aceptación de términos.
 - CRUD de categorías, movimientos, presupuestos y metas; archivado de metas.
-- Fondo principal de ahorro: modelo, endpoints de consulta/inicialización y
-  aportes, con saldo derivado de `Movement`.
+- Fondo principal de ahorro: modelo, endpoints de consulta/inicialización,
+  aportes, retiros inmutables, anulación lógica de aportes e historial combinado,
+  con saldo derivado de `Movement`.
 - Aportes a metas y al fondo con `Idempotency-Key`, transacción atómica y
-  respuesta reproducible.
+  respuesta reproducible; retiros del fondo con la misma idempotencia y bloqueo
+  de fila para impedir sobregiros.
+- Anulación lógica (`voided_at`) de movimientos y aportes: la fila se conserva
+  para auditoría y deja de participar en todos los cálculos.
 - Dashboard y reportes con agregaciones SQL, meses calendario completos y regla
   50/30/20.
-- Migraciones de todas las apps, incluidas las dos migraciones `0002` del fondo.
-- Suite de 179 pruebas ejecutada con PostgreSQL 15 efímero, incluidas las
-  constraints, transacciones, idempotencia y 17 pruebas del fondo.
+- Migraciones de todas las apps, incluidas las migraciones `0002` del fondo y
+  las incrementales `movements/0003` y `common/0002` de anulación/retiros.
+- Suite de 205 pruebas ejecutada con PostgreSQL 15 efímero, incluidas las
+  constraints, transacciones, idempotencia y 43 pruebas del fondo.
 
 **Pendiente de verificación operativa**
 
@@ -105,11 +112,11 @@ Integración frontend/backend resultante:
   de verdad.
 - Diseñar el despliegue definitivo ni aplicar migraciones a Supabase desde este
   repositorio.
-- Implementar funcionalidades fuera del MVP: retiros de ahorro (incluido el
-  fondo), cuentas bancarias, saldos iniciales, cambio de correo,
+- Implementar funcionalidades fuera del MVP: retiros de metas, cuentas
+  bancarias, saldos iniciales, cambio de correo,
   recuperación/verificación de contraseña o correo, exportación de reportes e
-  integraciones bancarias externas. Pueden mencionarse como mejoras futuras, no
-  como funcionalidad existente.
+  integraciones bancarias externas. Los retiros del fondo principal ya están
+  implementados y no se extienden a metas.
 
 ## 3. Arquitectura de alto nivel
 
@@ -160,7 +167,7 @@ flowchart LR
 | CORS | `django-cors-headers` `4.9.0` | Instalado y configurado. |
 | Servidor WSGI | Gunicorn `25.1.0` | Instalado para producción. |
 | OpenAPI | `drf-spectacular` (opcional) | No instalado. |
-| Tests | Runner de Django (`SimpleTestCase`/`TestCase` + `APIClient`) | 179 pruebas ejecutadas con PostgreSQL 15 efímero, incluidas constraints, transacciones, idempotencia y fondo principal. |
+| Tests | Runner de Django (`SimpleTestCase`/`TestCase` + `APIClient`) | 205 pruebas ejecutadas con PostgreSQL 15 efímero, incluidas constraints, transacciones, idempotencia y fondo principal. |
 | Lint/formato | Ruff (opcional) | No instalado. |
 
 Las dependencias están fijadas en `Backend/requirements.txt`. Las decisiones de
@@ -224,7 +231,7 @@ Backend/
 │   │   ├── urls.py
 │   │   ├── services.py           # persist_movement y creación/edición
 │   │   ├── selectors.py          # listados y totales
-│   │   ├── migrations/           # 0001_initial.py y 0002_movement_savings_fund.py
+│   │   ├── migrations/           # 0001_initial.py, 0002_movement_savings_fund.py y 0003 (anulación/retiros)
 │   │   └── tests/
 │   ├── budgets/
 │   │   ├── models.py             # Budget
@@ -255,10 +262,11 @@ Backend/
 ```
 
 Los módulos implementan la lógica de negocio; no quedan scaffolds de las fases
-financieras. Todas las apps financieras tienen migración inicial y las dos
-migraciones `0002` añaden el fondo. Las migraciones se aplicaron en PostgreSQL
-15 efímero durante las pruebas; su aplicación a Supabase sigue el procedimiento
-operativo.
+financieras. Todas las apps financieras tienen migración inicial; las migraciones `0002`
+añaden el fondo y las incrementales `movements/0003` y `common/0002` añaden la
+anulación lógica, el tipo de retiro y su operación de idempotencia. Las
+migraciones se aplicaron en PostgreSQL 15 efímero durante las pruebas; su
+aplicación a Supabase sigue el procedimiento operativo.
 
 ### 5.1 Responsabilidad de cada app
 
@@ -266,9 +274,9 @@ operativo.
 | --- | --- | --- |
 | `users` | Usuario, autenticación, perfil, contraseña, términos y baja de cuenta. | `User` |
 | `categories` | Catálogo privado, categorías predeterminadas y clasificación 50/30/20. | `Category` |
-| `movements` | Registro financiero y persistencia común de ingresos, gastos y transferencias; la creación de aportes se orquesta desde `savings`. | `Movement` |
+| `movements` | Registro financiero y persistencia común de ingresos, gastos, aportes y retiros; anulación lógica; la creación de aportes y retiros se orquesta desde `savings`. | `Movement` |
 | `budgets` | Límites mensuales y consumo. | `Budget` |
-| `savings` | Metas, fondo principal y aportes (orquesta `Movement`). | `SavingsGoal`, `SavingsFund` |
+| `savings` | Metas, fondo principal, aportes, retiros y anulación de aportes (orquesta `Movement`). | `SavingsGoal`, `SavingsFund` |
 | `analytics` | Dashboard y reportes; sin escritura. | Ninguno |
 | `common` | Base abstracta, idempotencia, permisos, paginación, errores y validadores. | `IdempotencyRecord` |
 
@@ -293,8 +301,9 @@ La dependencia no es simétrica entre modelos y servicios:
   `budgets` depende de `categories`. `IdempotencyRecord` depende solo de `User`;
   no tiene FK a `Movement`.
 - **Servicios:** `savings.services` llama a `movements.services` para persistir
-  los aportes a metas y al fondo. `movements.services` **no** importa
-  `savings.services`.
+  los aportes a metas, los aportes al fondo y los retiros. `movements.services`
+  **no** importa `savings.services`; el bloqueo del fondo se resuelve dentro del
+  propio servicio de movimientos mediante referencia dinámica.
 - El ciclo se rompe con referencias por string (`"savings.SavingsGoal"`,
   `"savings.SavingsFund"`, `"categories.Category"`) y con llamadas internas
   dentro del servicio de movimientos. No se importan modelos de `savings` en el
@@ -310,9 +319,9 @@ La dependencia no es simétrica entre modelos y servicios:
 | 2 | `Category` | `User`. | Migración de `categories` posterior a `users`. |
 | 3 | `SavingsGoal` | `User`. | `savings/0001_initial.py`. |
 | 4 | `SavingsFund` | `User`. | `savings/0002_savingsfund.py`. |
-| 5 | `Movement` + `IdempotencyRecord` | `Category`, `SavingsGoal`, `SavingsFund` y `User`; la idempotencia se apoya en `User` y se usa en la misma transacción que `Movement`. | `movements/0001`, `movements/0002_movement_savings_fund` y `common/0001`. |
+| 5 | `Movement` + `IdempotencyRecord` | `Category`, `SavingsGoal`, `SavingsFund` y `User`; la idempotencia se apoya en `User` y se usa en la misma transacción que `Movement`. | `movements/0001`, `movements/0002_movement_savings_fund`, `movements/0003` (anulación/retiros) y `common/0001`/`0002`. |
 | 6 | `Budget` | `Category` para el esquema; `Movement` para calcular consumo. Aunque no tiene FK a `Movement`, se implementa después para probar sus selectores y totales. | `budgets/0001_initial.py`. |
-| 7 | Aportes a metas y al fondo | `Movement`, `SavingsGoal` y `SavingsFund`. No crea una tabla de aportes. | Sin migración adicional: la FK ya está en `movements/0002`. |
+| 7 | Aportes a metas, aportes y retiros del fondo, y anulación de aportes | `Movement`, `SavingsGoal` y `SavingsFund`. No crea una tabla de aportes ni de retiros. | Sin migración adicional: el tipo y la forma están en `movements/0003`. |
 | 8 | Analítica, dashboard y reportes | Todos los modelos anteriores. No crea modelos. | Sin migración. |
 
 La autenticación JWT/cookies/CSRF es transversal a todos los recursos y está
@@ -332,15 +341,19 @@ habilitado y crea el catálogo en la misma transacción.
 | `common.idempotency.run_idempotent` | Reproduce una respuesta confirmada o ejecuta el callback de creación y persiste movimiento + respuesta en la misma transacción. | Sí. |
 | `categories.services.create_category` | Valida nombre/tipo y captura duplicados. | Sí. |
 | `movements.services.persist_movement` | Servicio común interno: valida forma, resuelve relaciones y persiste el `Movement`; no se expone por HTTP. | Participa en la transacción del llamador. |
-| `movements.services.create_income_expense` | Crea `income` o `expense` y rechaza `savings_transfer`; es el servicio del endpoint `POST /movements/`. | Sí. |
+| `movements.services.create_income_expense` | Crea `income` o `expense` y rechaza los tipos de ahorro; es el servicio del endpoint `POST /movements/`. | Sí. |
 | `movements.services.create_savings_transfer` | Crea un `savings_transfer` con exactamente una meta activa o el fondo, sin categoría; solo lo llama `savings.services`. | Sí. |
-| `movements.services.update_movement` | Edita campos permitidos sin cambiar el tipo. | Sí. |
-| `movements.services.delete_movement` | Elimina y deja que los agregados se recalculen. | Sí. |
+| `movements.services.create_savings_withdrawal` | Crea un `savings_withdrawal` del fondo con motivo obligatorio; solo lo llama `savings.services` después de bloquear y validar el saldo. | Participa en la transacción del llamador. |
+| `movements.services.update_movement` | Edita campos permitidos sin cambiar el tipo; rechaza retiros y bloquea el fondo al cambiar un aporte. | Sí. |
+| `movements.services.delete_movement` | Anula lógicamente (`voided_at`); rechaza retiros y bloquea/valida el fondo al anular un aporte. | Sí. |
+| `movements.services.void_fund_transfer` | Anula un aporte al fondo con el fondo bloqueado y rechaza si el saldo quedaría negativo. | Sí. |
 | `budgets.services.create_budget` | Valida categoría de gasto, periodo y duplicado. | Sí. |
 | `savings.services.create_goal` | Crea meta y valida unicidad activa. | Sí. |
 | `savings.services.contribute` | Orquesta el aporte a una meta: valida que no esté archivada y llama a `movements.services.create_savings_transfer`. | Sí. |
 | `savings.services.initialize_fund` | Crea el fondo único del usuario de forma idempotente; si hay carrera, relee el confirmado. | Sí. |
 | `savings.services.contribute_to_fund` | Inicializa el fondo si hace falta y crea el `savings_transfer` al fondo. | Sí. |
+| `savings.services.withdraw_from_fund` | Bloquea la fila del fondo, revalida el saldo y crea el `savings_withdrawal`; impide sobregiros concurrentes. | Sí. |
+| `savings.services.void_fund_contribution` | Valida propiedad/tipo y delega la anulación lógica del aporte en `movements.services`. | Sí. |
 | `savings.services.archive_goal` | Archiva sin borrar movimientos. | Sí. |
 
 Los servicios reciben siempre `user` como argumento, nunca toman un `user_id` del
@@ -351,16 +364,18 @@ Devuelven instancias de modelo o lanzan errores de dominio.
 **Estado:** los servicios están implementados y cubiertos por pruebas de API y de
 base de datos. `initialize_fund` arbitra la creación concurrente con
 `UNIQUE (user_id)` y `contribute_to_fund` garantiza que el fondo exista antes de
-crear el movimiento.
+crear el movimiento. `withdraw_from_fund` bloquea `SavingsFund` con
+`select_for_update()` durante la validación y la inserción; la anulación de un
+aporte usa el mismo bloqueo para que no compita con un retiro.
 
 ### 6.2 Selectores de lectura
 
 | Selector | Devuelve | Uso |
 | --- | --- | --- |
-| `movements.selectors.aggregate_totals` / `savings_accumulated` | Ingresos, gastos, ahorro, balance y disponible; ahorro histórico. | Listado y dashboard. |
+| `movements.selectors.aggregate_totals` / `savings_accumulated` | Ingresos, gastos, aportes brutos, retiros brutos, ahorro neto, balance y disponible; ahorro histórico neto. | Listado, dashboard y reportes. |
 | `budgets.selectors.budget_consumption` | Gasto por presupuesto, restante, porcentaje y estado. | Presupuestos. |
 | `savings.selectors.goals_queryset` / `goal_summary` | Ahorrado, restante, porcentaje, estado y nº de aportes. | Metas y reportes. |
-| `savings.selectors.funds_queryset` / `get_fund` | Saldo, nº de aportes y última fecha de aporte del fondo. | Fondo principal. |
+| `savings.selectors.funds_queryset` / `get_fund` | Saldo, aportes/retiros y sus contadores/fechas del fondo. | Fondo principal. |
 | `analytics.selectors.dashboard_summary` | Resumen mensual completo + recientes. | Dashboard. |
 | `analytics.selectors.report_overview` | Serie mensual, categorías, evolución y regla 50/30/20. | Reportes. |
 
@@ -374,8 +389,8 @@ tests.
 | Nivel | Qué valida |
 | --- | --- |
 | Serializer | Tipos, campos obligatorios, importes > 0, longitudes, formato de fecha/periodo, UUID válidos. |
-| Servicio | Propiedad de categoría/meta/fondo, coherencia de tipo, meta activa, destino único de la transferencia, duplicados de negocio, reglas de edición. |
-| PostgreSQL | PK, FK, `CHECK` de forma, importes, periodos, unicidad, `PROTECT`. |
+| Servicio | Propiedad de categoría/meta/fondo, coherencia de tipo, meta activa, destino único de la transferencia o del retiro, saldo suficiente, inmutabilidad del retiro, duplicados de negocio, reglas de edición y anulación. |
+| PostgreSQL | PK, FK, `CHECK` de forma (incluye `savings_withdrawal` solo con fondo), importes, periodos, unicidad, `PROTECT`. |
 
 Las constraints de base de datos no reemplazan la validación de API: la base
 protege la integridad aunque otro proceso escriba directamente.
@@ -433,7 +448,12 @@ archive entre la validación y la inserción; el archivado compite por la misma
 fila. El flujo de `POST /movements/` es equivalente, con callback
 `create_income_expense` y sin validación de meta. El flujo de
 `POST /savings-fund/contributions/` es análogo: inicializa el fondo si no existe
-y crea el `Movement` con `savings_fund`, sin meta ni categoría.
+y crea el `Movement` con `savings_fund`, sin meta ni categoría. El flujo de
+`POST /savings-fund/withdrawals/` bloquea primero la fila del fondo, revalida el
+saldo contra los movimientos activos, crea el `savings_withdrawal` y confirma el
+registro idempotente en la misma transacción. Dos retiros concurrentes se
+serializan por ese bloqueo. La anulación de un aporte al fondo usa el mismo
+bloqueo y comprueba que el saldo no quede negativo.
 
 ### 7.2 Lectura (ejemplo: Dashboard)
 
@@ -453,7 +473,7 @@ y crea el `Movement` con `savings_fund`, sin meta ni categoría.
 | `/categories/*` | `categories` |
 | `/movements/*` | `movements` + `common.idempotency`; `POST` solo `income`/`expense` |
 | `/budgets/*` | `budgets` |
-| `/savings-goals/*`, `/savings-fund/*` | `savings` + `movements` + `common.idempotency`; estos endpoints de aportes son los canales de `savings_transfer` |
+| `/savings-goals/*`, `/savings-fund/*` | `savings` + `movements` + `common.idempotency`; canales de aportes, retiros, anulación de aportes e historial combinado. |
 | `/dashboard/*`, `/reports/*` | `analytics` |
 
 ## 8. Configuración Django actual
@@ -605,8 +625,8 @@ un valor o no cumple el formato; los valores no se registran en logs.
   del usuario autenticado.
 - Se prohíbe usar `Model.objects.get(id=...)` sin el filtro de usuario en
   cualquier vista o servicio de negocio.
-- Tests obligatorios de IDOR: usuario A intenta leer, editar, borrar y aportar a
-  recursos de B.
+- Tests obligatorios de IDOR: usuario A intenta leer, editar, borrar, anular,
+  aportar o retirar en recursos de B.
 
 ### 9.3 Validación de datos
 
@@ -615,7 +635,9 @@ un valor o no cumple el formato; los valores no se registran en logs.
 - `Category.kind` contra `Movement.movement_type`.
 - `Category.kind = expense` para presupuestos.
 - Meta del mismo usuario y no archivada; fondo siempre del usuario autenticado.
-- Exactamente un destino de ahorro por transferencia (meta o fondo).
+- Exactamente un destino de ahorro por transferencia (meta o fondo). Un retiro
+  exige únicamente el fondo, sin categoría ni meta, con importe ≤ saldo y motivo
+  no vacío.
 - Periodo `YYYY-MM` válido; rango de reportes `to >= from`; presets mensuales
   calculados como meses calendario completos.
 - Descripciones con longitud y `TRIM`; `SavingsGoal.description` máximo 2000.
@@ -632,6 +654,9 @@ un valor o no cumple el formato; los valores no se registran en logs.
 - `transaction.atomic()` en todos los servicios de escritura.
 - `select_for_update()` sobre la meta al crear/editar un aporte para evitar
   carreras con el archivado.
+- `select_for_update()` sobre `SavingsFund` al crear un retiro, editar o anular
+  un aporte: el saldo se valida con la fila bloqueada y no se permiten
+  sobregiros concurrentes.
 - `select_for_update()` sobre la categoría al crear/editar un presupuesto si se
   quiere evitar que cambie de estado mientras se valida.
 - Las constraints únicas de negocio (categoría, presupuesto y meta activa) se
@@ -651,6 +676,8 @@ un valor o no cumple el formato; los valores no se registran en logs.
   `INSERT` de la petición concurrente puede confirmarse sin conflicto. Capturar
   `IntegrityError` fuera del bloque atómico y no reutilizar la transacción rota.
 - El archivado de una meta y la conservación de sus movimientos son atómicos.
+- La anulación de un movimiento es lógica (`voided_at`), no un `DELETE` SQL; los
+  retiros son inmutables y no se borran.
 - La desactivación/anonimización y la revocación de tokens son atómicas.
 - No se usan contadores desnormalizados. Si en el futuro se añaden, cada
   actualización requerirá bloqueo de fila y una prueba de concurrencia.
@@ -668,8 +695,11 @@ El `exception_handler` global ya está implementado en
   `invalid_token` o `invalid_credentials`;
 - CSRF inválido en refresh/logout → `403 csrf_failed`;
 - contraseña actual incorrecta → `400 reauth_failed`;
-- errores de dominio (`DuplicateResource`, `ResourceInUse`, `ArchivedGoal`) →
-  `409 duplicate_resource`, `409 resource_in_use` y `409 archived_goal`;
+- errores de dominio (`DuplicateResource`, `ResourceInUse`, `ArchivedGoal`,
+  `InsufficientFunds`, `WithdrawalImmutable`, `FundCorrectionBlocked`) →
+  `409 duplicate_resource`, `409 resource_in_use`, `409 archived_goal`,
+  `400 insufficient_funds`, `409 withdrawal_immutable` y
+  `409 fund_correction_blocked`;
 - idempotencia: `400 idempotency_key_required`/`invalid_idempotency_key`,
   `409 idempotency_conflict`;
 - excepciones no controladas → `500 server_error` con `request_id`, sin stack
@@ -705,19 +735,23 @@ defecto de SimpleJWT.
 
 ### 11.1 Estado actual
 
-La suite completa tiene **179 pruebas exitosas**, ejecutadas con PostgreSQL 15
+La suite completa tiene **205 pruebas exitosas**, ejecutadas con PostgreSQL 15
 efímero y `DJANGO_SETTINGS_MODULE=config.settings.test`. Cubren:
 
 - autenticación, perfil, cuenta, CSRF, cookies, refresh/blacklist y throttling;
 - categorías, movimientos, presupuestos, metas, fondo principal, dashboard y
   reportes;
 - constraints de forma, unicidad, `PROTECT`, transacciones e idempotencia;
-- **17 pruebas específicas del fondo**: `GET` antes de inicializar, `POST`
-  idempotente (`201`/`200`), un fondo por usuario, aporte como
+- **43 pruebas específicas del fondo**: `GET` antes de inicializar, `POST`
+  idempotente (`201`/`200`), un fondo por usuario, aportes como
   `savings_transfer` sin categoría ni meta, saldo/historial derivados,
   `available_money` vs `net_balance`, aislamiento de presupuestos y metas,
   idempotencia/replay/conflicto, autenticación, aislamiento por usuario y
-  coherencia Dashboard/Reportes.
+  coherencia Dashboard/Reportes;
+- **26 pruebas de retiros y anulación**: motivo obligatorio, importe ≤ saldo,
+  revalidación de saldo, aislamiento, inmutabilidad de retiros, anulación de
+  aportes, bloqueo de correcciones que dejarían saldo negativo, fórmula neta,
+  historial combinado, idempotencia y concurrencia con PostgreSQL real.
 
 El frontend pasa `npm run lint` y `npm run build`. Las pruebas no usan SQLite:
 PostgreSQL es necesario por las constraints con expresiones regulares POSIX.
@@ -762,9 +796,18 @@ PostgreSQL es necesario por las constraints con expresiones regulares POSIX.
   el primer aporte inicializa el fondo.
 - El aporte al fondo es `savings_transfer` con `category=NULL`,
   `savings_goal=NULL` y `savings_fund=fondo`; no afecta metas.
+- El retiro del fondo es `savings_withdrawal` con `category=NULL`,
+  `savings_goal=NULL`, `savings_fund=fondo` y motivo en `description`; reduce
+  saldo y ahorro neto, aumenta disponible y no altera gastos, presupuestos,
+  `net_balance` ni metas. El backend revalida `0 < amount ≤ saldo` con la fila
+  del fondo bloqueada.
+- El retiro es inmutable: `PATCH`/`DELETE` responden `409 withdrawal_immutable`;
+  su anulación nunca es silenciosa.
+- La anulación de un aporte es lógica y no crea un retiro; si dejaría el saldo
+  negativo responde `409 fund_correction_blocked`.
 - `status` de la meta es de solo lectura y se recalcula al crear, editar, aportar
-  o eliminar; no se acepta `status` en POST/PATCH.
-- Editar/eliminar aporte recalcula el progreso de la meta o el saldo del fondo.
+  o anular; no se acepta `status` en POST/PATCH.
+- Editar/anular un aporte recalcula el progreso de la meta o el saldo del fondo.
 - Presupuesto duplicado devuelve 409.
 - Categoría en uso devuelve 409.
 - Meta archivada rechaza aportes.
@@ -809,8 +852,10 @@ La integración está implementada:
 4. Autenticación y protección de rutas implementadas. El access token vive en
    memoria; al recargar se recupera con la refresh cookie.
 5. El Dashboard consume `available_money`; no lo recalcula como ingresos − gastos.
-6. `savings_transfer` está integrado en el adaptador y en la UI. Metas y fondo
-   principal tienen componentes y acciones separados.
+6. `savings_transfer` y `savings_withdrawal` están integrados en el adaptador,
+   los contextos y la UI. Metas y fondo principal tienen componentes y acciones
+   separados; el fondo muestra historial combinado, formulario de retiro con
+   motivo obligatorio y anulación solo para aportes.
 7. La categoría personalizada se crea/reutiliza antes de enviar el movimiento; no
    se acepta una categoría por nombre.
 8. `.env` usa `http://localhost:8000/api/v1`.
@@ -822,7 +867,8 @@ La integración está implementada:
 | Riesgo | Mitigación implementada |
 | --- | --- |
 | Totales calculados en el cliente | Se consumen los agregados de la API; no se suma solo la página visible. |
-| `savings_transfer` confundido con gasto | Tipo propio en el adaptador y UI; no se reutiliza `gastos`. |
+| `savings_transfer`/`savings_withdrawal` confundidos con gasto | Tipos propios en el adaptador y la UI; no se reutiliza `gastos`. |
+| Retiro eliminable por error | La UI solo muestra anulación en aportes; el backend responde `409 withdrawal_immutable` a `PATCH`/`DELETE`. |
 | IDs numéricos vs UUID | Claves de React y comparaciones en string/UUID. |
 | Operaciones de contexto síncronas | Convertidas a async con manejo de errores de red. |
 | Categoría personalizada | Se crea/reutiliza la categoría primero; no hay endpoint por nombre. |
@@ -855,14 +901,15 @@ correspondientes.
 | 3 | `SavingsGoal` + CRUD y archivado | Completada. |
 | 4 | `Movement` + `IdempotencyRecord` + ingresos/gastos | Completada. |
 | 5 | `Budget` + consumo mensual | Completada. |
-| 6 | Aportes a metas y fondo principal (`SavingsFund`, migraciones `0002`, endpoints de contribuciones) | Completada; un aporte sigue siendo un `Movement` sin tabla propia. |
+| 6 | Aportes a metas y fondo principal (`SavingsFund`, migraciones `0002`, endpoints de contribuciones), retiros inmutables e anulación lógica de aportes | Completada; aportes y retiros siguen siendo `Movement` sin tabla propia. |
 | 7 | Analítica, Dashboard y Reportes | Completada. |
 | 8 | Endurecimiento, producción, despliegue e integración del frontend | Frontend integrado, `lint` y `build` correctos. Pendiente: aplicar migraciones en Supabase y verificar la configuración de producción. |
 
 La autenticación se validó con pruebas de API antes de exponer los recursos
 financieros. Cada endpoint protegido usa `IsAuthenticated`/`IsActiveAccount` y
-aislamiento por propietario. Las fases 6 y 7 no crean una tabla de aportes; la
-fase 6 añadió `SavingsFund` y la FK `Movement.savings_fund`.
+aislamiento por propietario. Las fases 6 y 7 no crean una tabla de aportes ni de
+retiros; la fase 6 añadió `SavingsFund`, la FK `Movement.savings_fund`, el tipo
+`savings_withdrawal` y la anulación lógica `Movement.voided_at`.
 
 ## 14. Decisiones pendientes (no bloqueantes)
 

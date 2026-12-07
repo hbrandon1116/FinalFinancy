@@ -2608,6 +2608,12 @@ input {
   margin: 0;
 }
 
+.fund-card__stat--wide {
+  grid-column: 1 / -1;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
 .fund-card__stat {
   display: flex;
   flex-direction: column;
@@ -2637,6 +2643,7 @@ input {
 
 .fund-card__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
 }
 
@@ -2654,7 +2661,7 @@ input {
 }
 
 .fund-card__btn--details {
-  flex: 1;
+  flex: 1 1 100%;
   background-color: var(--color-bg-secondary);
   border: 1px solid var(--color-border-light);
   color: var(--color-text-secondary);
@@ -2663,6 +2670,17 @@ input {
 .fund-card__btn--details:hover {
   background-color: var(--color-surface-hover);
   color: var(--color-text);
+}
+
+.fund-card__btn--withdraw {
+  flex: 1;
+  background-color: var(--color-danger-soft);
+  border: 1px solid rgba(225, 29, 72, 0.28);
+  color: var(--color-danger);
+}
+
+.fund-card__btn--withdraw:hover:not(:disabled) {
+  background-color: rgba(225, 29, 72, 0.18);
 }
 
 .fund-card__btn--contribute {
@@ -2674,6 +2692,11 @@ input {
 
 .fund-card__btn--contribute:hover {
   background-color: rgba(45, 212, 167, 0.25);
+}
+
+.fund-card__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .fund-card__count {
@@ -2756,11 +2779,78 @@ input {
   color: var(--color-text-muted);
 }
 
+.fund-modal__preview--withdrawal {
+  border-color: rgba(225, 29, 72, 0.25);
+  background-color: var(--color-danger-soft);
+}
+
+.fund-modal__preview--withdrawal .fund-modal__preview-balance {
+  color: var(--color-danger);
+}
+
 .fund-details__note {
   font-size: 0.8125rem;
   color: var(--color-text-muted);
   padding-top: var(--space-2);
   border-top: 1px solid var(--color-border);
+}
+
+.fund-details__metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.fund-details__metric--withdrawn {
+  color: var(--color-danger);
+}
+
+.fund-details__history-summary {
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+}
+
+.fund-details__movement-kind {
+  align-self: flex-start;
+  margin-bottom: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background-color: var(--color-success-soft);
+  color: var(--color-success);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.fund-details__movement-kind--retiro {
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.fund-details__delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.fund-details__delete-btn:hover {
+  background-color: var(--color-danger-soft);
+  border-color: rgba(225, 29, 72, 0.25);
+  color: var(--color-danger);
+}
+
+.fund-details__delete-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .goals-page__summary {
@@ -3242,6 +3332,38 @@ input {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.goal-details__history-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.goal-details__withdraw-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-danger-soft);
+  border: 1px solid rgba(225, 29, 72, 0.28);
+  color: var(--color-danger);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.goal-details__withdraw-btn:hover:not(:disabled) {
+  background-color: rgba(225, 29, 72, 0.18);
+}
+
+.goal-details__withdraw-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .goal-details__history-title {
@@ -3308,6 +3430,23 @@ input {
   flex-shrink: 0;
 }
 
+.goal-details__history-icon--retiro {
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.goal-details__history-item--retiro {
+  border-left: 3px solid var(--color-danger);
+}
+
+.goal-details__history-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .goal-details__history-info {
   display: flex;
   flex-direction: column;
@@ -3335,6 +3474,10 @@ input {
   white-space: nowrap;
 }
 
+.goal-details__history-amount--retiro {
+  color: var(--color-danger);
+}
+
 .goal-details__history-empty {
   text-align: center;
   padding: var(--space-6) var(--space-4);
@@ -3348,6 +3491,24 @@ input {
 .confirm-modal__preview-badge--goal {
   background-color: var(--color-info-soft);
   color: var(--color-primary);
+}
+
+.confirm-modal__preview-badge--aporte {
+  background-color: var(--color-info-soft);
+  color: var(--color-primary);
+}
+
+.confirm-modal__preview-badge--retiro {
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.confirm-modal__preview-monto--aporte {
+  color: var(--color-success);
+}
+
+.confirm-modal__preview-monto--retiro {
+  color: var(--color-danger);
 }
 
 .modal__textarea {
@@ -3369,6 +3530,21 @@ input {
 
   .goals-page__summary .summary-card--balance {
     grid-column: 1 / -1;
+  }
+
+  .fund-card {
+    grid-template-columns: 1fr;
+  }
+
+  .fund-card__aside {
+    padding-left: 0;
+    padding-top: var(--space-4);
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .fund-details__metrics {
+    grid-template-columns: 1fr;
   }
 }
 

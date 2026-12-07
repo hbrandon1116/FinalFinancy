@@ -4,9 +4,9 @@
 > La autenticación (login, refresh, logout, CSRF, perfil y gestión de cuenta),
 > el registro con categorías predeterminadas y los recursos financieros
 > (categorías, movimientos, presupuestos, metas, fondo principal, dashboard y
-> reportes) están implementados. La suite del backend (179 pruebas) se ejecutó
-> contra PostgreSQL 15 efímero; las migraciones están generadas, pero su
-> aplicación en Supabase es un paso operativo pendiente.
+> reportes) están implementados. El contrato publica 41 endpoints. La suite del
+> backend (205 pruebas) se ejecutó contra PostgreSQL 15 efímero; las migraciones
+> están generadas, pero su aplicación en Supabase es un paso operativo pendiente.
 > Base URL local: `http://localhost:8000/api/v1`
 > Formato: JSON UTF-8. Autenticación: JWT Bearer para el access token y refresh
 > token en cookie `HttpOnly` (Django REST Framework + SimpleJWT).
@@ -71,13 +71,13 @@ el MVP. No se implementan cuentas bancarias, saldos iniciales ni multimoneda.
 
 | Campo | Valores | Significado |
 | --- | --- | --- |
-| `movement_type` | `income`, `expense`, `savings_transfer` | Ingreso, gasto o transferencia a ahorro. |
+| `movement_type` | `income`, `expense`, `savings_transfer`, `savings_withdrawal` | Ingreso, gasto, transferencia a ahorro o retiro del fondo principal. |
 | `Category.kind` | `income`, `expense` | Tipo de categoría. |
 | `Category.rule_503020_group` | `needs`, `wants`, `null` | Clasificación 50/30/20; solo gastos. |
 | `Budget.status` | `normal`, `warning`, `exceeded` | Consumo < 80 %, 80–100 %, > 100 %. |
 | `SavingsGoal.status` | `in_progress`, `completed`, `expired` | En progreso, completada, vencida; calculado de solo lectura. |
 | Filtro `period` | `current_month`, `previous_month`, `last_3_months`, `last_6_months`, `current_year`, `custom` | Periodos predefinidos para reportes; los mensuales usan meses completos. |
-| `IdempotencyRecord.operation` | `create_income_expense`, `create_savings_transfer` | Operación financiera protegida por clave. |
+| `IdempotencyRecord.operation` | `create_income_expense`, `create_savings_transfer`, `create_savings_withdrawal` | Operación financiera protegida por clave. |
 
 ### 1.5 Paginación
 
@@ -121,6 +121,7 @@ Todos los errores usan la misma estructura, incluso los de validación:
 | 400 | `validation_error` | Campos inválidos o regla de negocio incumplida. |
 | 400 | `idempotency_key_required` | Falta `Idempotency-Key` en una creación financiera. |
 | 400 | `invalid_idempotency_key` | El header no es un UUID válido. |
+| 400 | `insufficient_funds` | El importe de un retiro supera el saldo actual del fondo principal. |
 | 400 | `reauth_failed` | La contraseña actual no coincide en una operación sensible. |
 | 401 | `authentication_required` | Falta el access token o está vencido. |
 | 401 | `invalid_credentials` | Correo o contraseña incorrectos en el login. |
@@ -132,6 +133,8 @@ Todos los errores usan la misma estructura, incluso los de validación:
 | 409 | `duplicate_resource` | Correo, categoría, presupuesto o meta duplicados. |
 | 409 | `resource_in_use` | Categoría con movimientos/presupuestos. |
 | 409 | `archived_goal` | Intento de aportar a una meta archivada o editar una meta archivada. |
+| 409 | `withdrawal_immutable` | Intento de editar o eliminar un retiro del fondo. |
+| 409 | `fund_correction_blocked` | Anular o reducir un aporte dejaría el saldo del fondo en negativo. |
 | 409 | `idempotency_conflict` | Misma clave con un payload/operación diferente. |
 | 429 | `throttled` | Límite de peticiones excedido. |
 | 500 | `server_error` | Error no controlado; incluir `request_id`. |
@@ -142,8 +145,9 @@ anterior mediante el `EXCEPTION_HANDLER` personalizado, ya implementado en
 usuario también usan `not_found`, para evitar enumeración. El handler conserva
 los códigos declarados por la excepción (`code=` o `default_code`), incluidos
 `duplicate_resource`, `resource_in_use`, `archived_goal`, `csrf_failed`,
-`reauth_failed` e `idempotency_conflict`; está cubierto por pruebas unitarias y
-por las pruebas de API de los endpoints.
+`reauth_failed`, `insufficient_funds`, `withdrawal_immutable`,
+`fund_correction_blocked` e `idempotency_conflict`; está cubierto por pruebas
+unitarias y por las pruebas de API de los endpoints.
 
 ### 1.7 Reglas transversales
 
@@ -152,18 +156,22 @@ por las pruebas de API de los endpoints.
 - Los ID de categorías, metas, fondos y movimientos de otro usuario responden
   `404`.
 - `POST` de creación devuelve `201`; `DELETE` devuelve `204` sin cuerpo.
+- `DELETE /movements/{id}/` es una **anulación lógica**: conserva la fila y
+  marca `voided_at`; los totales dejan de contarla. Un retiro del fondo no se
+  puede anular y responde `409 withdrawal_immutable`.
 - No se permite cambiar `movement_type` ni `Category.kind` después de creados.
 - Los importes siempre son positivos; el significado lo da el tipo.
 - Escrituras que afectan varias filas se ejecutan en una transacción atómica.
 - El refresh token no se expone en JSON; la API usa cookies `HttpOnly` y CSRF.
-- Toda creación financiera (ingreso/gasto, aporte a meta o aporte al fondo)
-  exige `Idempotency-Key`.
+- Toda creación financiera (ingreso/gasto, aporte a meta, aporte al fondo o
+  retiro del fondo) exige `Idempotency-Key`.
 
 ### 1.8 Idempotencia de creaciones financieras
 
 `Idempotency-Key` es **obligatorio** en `POST /movements/`,
-`POST /savings-goals/{id}/contributions/` y
-`POST /savings-fund/contributions/`. El valor debe ser un UUID válido generado
+`POST /savings-goals/{id}/contributions/`,
+`POST /savings-fund/contributions/` y
+`POST /savings-fund/withdrawals/`. El valor debe ser un UUID válido generado
 por el cliente para cada acción del usuario; el cliente debe reutilizar la misma
 clave al reintentar esa acción. Las claves de las distintas operaciones no son
 intercambiables: como el fingerprint incluye la ruta, la misma clave usada en
@@ -228,7 +236,7 @@ transacción.
 | 17 | POST | `/movements/` | Crear ingreso o gasto (`income`/`expense`). | Sí |
 | 18 | GET | `/movements/{id}/` | Consultar un movimiento. | Sí |
 | 19 | PATCH | `/movements/{id}/` | Editar un movimiento sin cambiar su tipo. | Sí |
-| 20 | DELETE | `/movements/{id}/` | Eliminar un movimiento (incluye aportes). | Sí |
+| 20 | DELETE | `/movements/{id}/` | Anular lógicamente un movimiento (incluye aportes; no retiros). | Sí |
 | 21 | GET | `/budgets/` | Listar presupuestos y resumen del periodo. | Sí |
 | 22 | POST | `/budgets/` | Crear presupuesto mensual por categoría. | Sí |
 | 23 | GET | `/budgets/{id}/` | Consultar un presupuesto. | Sí |
@@ -247,10 +255,15 @@ transacción.
 | 36 | POST | `/savings-fund/` | Inicializar el fondo de forma idempotente. | Sí |
 | 37 | GET | `/savings-fund/contributions/` | Historial de aportes al fondo. | Sí |
 | 38 | POST | `/savings-fund/contributions/` | Aportar al fondo (`savings_transfer`). | Sí |
+| 39 | GET | `/savings-fund/movements/` | Historial combinado de aportes y retiros del fondo. | Sí |
+| 40 | POST | `/savings-fund/withdrawals/` | Retirar del fondo (`savings_withdrawal`) con motivo obligatorio. | Sí |
+| 41 | DELETE | `/savings-fund/contributions/{id}/` | Anular un aporte al fondo registrado por error (lógico). | Sí |
 
-**Estado de implementación:** los 38 endpoints están implementados y cubiertos
+**Estado de implementación:** los 41 endpoints están implementados y cubiertos
 por pruebas de API contra PostgreSQL. `POST /savings-fund/` es idempotente por
-naturaleza: `201` la primera vez y `200` después.
+naturaleza: `201` la primera vez y `200` después. Los tres endpoints nuevos del
+fondo (historial combinado, retiro y anulación de aporte) comparten los mismos
+filtros y garantías de aislamiento que el resto.
 
 **Orden de entrega:** el agrupamiento de la tabla no es el orden de
 implementación. La secuencia de modelos y migraciones está en
@@ -265,17 +278,18 @@ A nivel de API se traduce en:
 | 3 | `/savings-goals/*` sin aportes. |
 | 4 | `/movements/*` para `income`/`expense`, con `Idempotency-Key`. |
 | 5 | `/budgets/*` y consumo mensual. |
-| 6 | `/savings-goals/{id}/contributions/*` y `/savings-fund/*`; canales de `savings_transfer`. |
+| 6 | `/savings-goals/{id}/contributions/*` y `/savings-fund/*`; canales de `savings_transfer`, retiros y anulación de aportes. |
 | 7 | `/dashboard/*` y `/reports/*`. |
 
 La autenticación JWT/cookies/CSRF es transversal a todos los recursos. Las fases
-descritas ya están implementadas; la suite del backend (179 pruebas) ejerce los
+descritas ya están implementadas; la suite del backend (205 pruebas) ejerce los
 endpoints con `APIClient` y PostgreSQL 15 efímero.
 
-Quedan **fuera del MVP** y no tienen endpoint: retiros de ahorro, cuentas
+Quedan **fuera del MVP** y no tienen endpoint: retiros de metas, cuentas
 bancarias, saldos iniciales, cambio de correo, recuperación de contraseña,
 verificación de correo, exportación de reportes e integraciones bancarias
-externas. Se documentan solo como mejoras futuras.
+externas. Los retiros existen solo para el fondo principal. Se documentan solo
+como mejoras futuras.
 
 El registro crea automáticamente el catálogo de categorías de
 `database-design.md` §4.2.1. El usuario puede editar o eliminar esas categorías
@@ -380,12 +394,37 @@ Transferencia al fondo principal:
 }
 ```
 
+Retiro del fondo principal:
+
+```json
+{
+  "id": "a3b4c5d6-e7f8-4a91-8ba2-c3d4e5f6a709",
+  "movement_type": "savings_withdrawal",
+  "amount": "180000.00",
+  "description": "Reparación de emergencia del hogar",
+  "movement_date": "2026-11-14",
+  "category": null,
+  "savings_goal": null,
+  "savings_fund": {
+    "id": "a2b3c4d5-e6f7-4a80-8b91-c2d3e4f5a609",
+    "name": "Fondo principal de ahorro"
+  },
+  "created_at": "2026-11-14T16:00:00Z",
+  "updated_at": "2026-11-14T16:00:00Z"
+}
+```
+
 La transferencia **no tiene categoría** y tiene **exactamente un destino**: una
 meta o el fondo principal, nunca ambos. Esa es la garantía visible de que no
-entra en presupuestos ni en gastos. En este recurso se puede leer una
-transferencia existente; su **creación** se hace exclusivamente por
+entra en presupuestos ni en gastos. El retiro siempre apunta al fondo, tampoco
+tiene categoría y su `description` es el motivo obligatorio que se conserva en
+el historial. Este recurso permite leer los tres tipos; la **creación** de una
+transferencia se hace exclusivamente por
 `POST /savings-goals/{id}/contributions/` o
-`POST /savings-fund/contributions/`, no por `POST /movements/`.
+`POST /savings-fund/contributions/`, la de un retiro por
+`POST /savings-fund/withdrawals/`, y `POST /movements/` solo crea
+`income`/`expense`. `voided_at` no se expone en la API: las filas anuladas
+tampoco aparecen en este recurso.
 
 ### 3.4 `BudgetResource`
 
@@ -479,17 +518,22 @@ aportes garantiza la forma y añade comodidad:
   "name": "Fondo principal de ahorro",
   "initialized": true,
   "balance": "1250000.00",
+  "total_contributed": "1430000.00",
+  "total_withdrawn": "180000.00",
   "contributions_count": 3,
+  "withdrawals_count": 1,
   "last_contribution_date": "2026-11-12",
+  "last_withdrawal_date": "2026-11-14",
+  "last_movement_date": "2026-11-14",
   "created_at": "2026-11-01T12:00:00Z",
-  "updated_at": "2026-11-12T13:00:00Z"
+  "updated_at": "2026-11-14T16:00:00Z"
 }
 ```
 
-`balance`, `contributions_count` y `last_contribution_date` son campos
-calculados; no son columnas. El fondo no tiene objetivo, fecha límite, progreso,
-importe restante ni saldo máximo. Si aún no está inicializado, `GET` devuelve una
-representación en cero:
+`balance = total_contributed - total_withdrawn`; todos esos campos, los dos
+contadores y las tres fechas son calculados y no son columnas. El fondo no tiene
+objetivo, fecha límite, progreso, importe restante ni saldo máximo. Si aún no
+está inicializado, `GET` devuelve una representación en cero:
 
 ```json
 {
@@ -497,12 +541,22 @@ representación en cero:
   "name": "Fondo principal de ahorro",
   "initialized": false,
   "balance": "0.00",
+  "total_contributed": "0.00",
+  "total_withdrawn": "0.00",
   "contributions_count": 0,
+  "withdrawals_count": 0,
   "last_contribution_date": null,
+  "last_withdrawal_date": null,
+  "last_movement_date": null,
   "created_at": null,
   "updated_at": null
 }
 ```
+
+Un retiro no se puede editar ni eliminar: `PATCH` y `DELETE` sobre el
+`MovementResource` responden `409 withdrawal_immutable`. Los aportes al fondo
+pueden anularse con `DELETE /savings-fund/contributions/{id}/` o el endpoint
+genérico; la anulación es lógica y conserva la auditoría.
 
 ### 3.8 `SavingsFundContributionResource`
 
@@ -513,13 +567,18 @@ representación en cero:
     "id": "a2b3c4d5-e6f7-4a80-8b91-c2d3e4f5a609",
     "name": "Fondo principal de ahorro",
     "balance": "1250000.00",
-    "contributions_count": 3
+    "total_contributed": "1430000.00",
+    "total_withdrawn": "180000.00",
+    "contributions_count": 3,
+    "withdrawals_count": 1
   }
 }
 ```
 
 Es el mismo `Movement` de §3.3 vinculado a `savings_fund`; no existe una tabla
-independiente de aportes.
+independiente de aportes. La respuesta de un retiro usa la misma forma
+`SavingsFundContributionResource` (`movement` + `fund`), pero el movimiento es
+de tipo `savings_withdrawal`, y su `description` es el motivo obligatorio.
 
 ## 4. Autenticación
 
@@ -850,10 +909,10 @@ conserva para no romper el historial.
 
 | Parámetro | Tipo | Descripción |
 | --- | --- | --- |
-| `movement_type` | enum | `income`, `expense` o `savings_transfer`. |
+| `movement_type` | enum | `income`, `expense`, `savings_transfer` o `savings_withdrawal`. |
 | `category` | UUID | Filtra por categoría (para ingresos/gastos). |
 | `savings_goal` | UUID | Filtra aportes de una meta. |
-| `savings_fund` | UUID | Filtra aportes del fondo principal. |
+| `savings_fund` | UUID | Filtra aportes y retiros del fondo principal. |
 | `month` | `YYYY-MM` | Atajo para el mes calendario completo. |
 | `date_from` | `YYYY-MM-DD` | Desde, inclusive. |
 | `date_to` | `YYYY-MM-DD` | Hasta, inclusive. |
@@ -875,6 +934,8 @@ responder `400`.
   "totals": {
     "income_total": "2450000.00",
     "expense_total": "1120000.00",
+    "savings_contributions": "300000.00",
+    "savings_withdrawals": "0.00",
     "savings_total": "300000.00",
     "net_balance": "1330000.00",
     "available_money": "1030000.00"
@@ -883,13 +944,16 @@ responder `400`.
 ```
 
 `totals` resume el conjunto filtrado completo, no solo la página. Los
-`savings_transfer` solo entran en `savings_total`; nunca en `expense_total`.
+`savings_transfer` y `savings_withdrawal` nunca entran en `expense_total`;
+`savings_total` es el neto (`savings_contributions - savings_withdrawals`) y
+`available_money` lo resta del balance. Si se filtra por un tipo de ahorro, los
+brutos y el neto reflejan solo ese subconjunto.
 
 ### 7.2 POST `/movements/`
 
 | Atributo | Valor |
 | --- | --- |
-| Descripción | Crea un ingreso o gasto. Las transferencias a ahorro no se crean aquí. |
+| Descripción | Crea un ingreso o gasto. Los aportes y retiros de ahorro no se crean aquí. |
 | Autenticación | Sí |
 | Header obligatorio | `Idempotency-Key: <UUID>` |
 | Éxito | `201 Created` con `MovementResource`; en un replay, el mismo `201` con `Idempotent-Replay: true`. |
@@ -917,11 +981,11 @@ responder `400`.
 **Validaciones**
 
 - La categoría debe ser del usuario y su `kind` debe coincidir con el tipo.
-- `savings_transfer` se rechaza con `400 validation_error`; el mensaje debe
-  indicar que se use `POST /savings-goals/{id}/contributions/` o
-  `POST /savings-fund/contributions/`.
+- `savings_transfer` y `savings_withdrawal` se rechazan con
+  `400 validation_error`; el mensaje debe indicar que se usen los endpoints
+  dedicados de aportes o de retiros del fondo.
 - `savings_goal_id` y `savings_fund_id` no forman parte de este request y se
-  rechazan si se envían.
+  rechazan si se envían. Un retiro tampoco se crea aquí.
 - `Idempotency-Key` debe ser un UUID y es obligatorio; ver §1.8. La operación
   registrada es `create_income_expense`.
 - Internamente usa `movements.services.create_income_expense`, que delega en el
@@ -941,7 +1005,7 @@ responder `400`.
 
 | Atributo | Valor |
 | --- | --- |
-| Descripción | Edita un movimiento existente; no crea transferencias nuevas. |
+| Descripción | Edita un movimiento existente; no crea movimientos nuevos. |
 | Autenticación | Sí |
 | Éxito | `200 OK` con `MovementResource`. |
 
@@ -970,10 +1034,14 @@ Reglas:
   `movement_date`.
 - El cambio de importe de una transferencia a una meta cambia el progreso de la
   meta; el de una transferencia al fondo cambia el saldo del fondo. Ambos son
-  cálculos derivados.
-- Este endpoint no crea aportes nuevos. Para crear un `savings_transfer` se usa
-  `POST /savings-goals/{id}/contributions/` o
-  `POST /savings-fund/contributions/`; `POST /movements/` solo crea
+  cálculos derivados. Si el cambio dejaría el saldo del fondo negativo, responde
+  `409 fund_correction_blocked`.
+- Un retiro (`savings_withdrawal`) es **inmutable**: cualquier `PATCH` responde
+  `409 withdrawal_immutable`; no se puede convertir en aporte, gasto o ingreso.
+- Este endpoint no crea aportes ni retiros nuevos. Para crear un
+  `savings_transfer` se usa `POST /savings-goals/{id}/contributions/` o
+  `POST /savings-fund/contributions/`; para un retiro,
+  `POST /savings-fund/withdrawals/`; `POST /movements/` solo crea
   `income`/`expense`.
 - Error `400` si la nueva relación no respeta la forma del tipo.
 
@@ -981,12 +1049,17 @@ Reglas:
 
 | Atributo | Valor |
 | --- | --- |
-| Descripción | Elimina el movimiento. Si es una transferencia, reduce el progreso de la meta o el saldo del fondo. |
+| Descripción | Anula lógicamente el movimiento. Si es un aporte, reduce el progreso de la meta o el saldo del fondo. Los retiros no se pueden anular. |
 | Autenticación | Sí |
 | Éxito | `204 No Content` |
 
-La eliminación se ejecuta en transacción atómica. No se puede eliminar un
-movimiento de otro usuario (`404`).
+La anulación se ejecuta en transacción atómica y no borra la fila: fija
+`voided_at`, por lo que deja de contar en listados, saldos, presupuestos,
+reportes y metas. No se puede anular un movimiento de otro usuario (`404`).
+Para un aporte al fondo que ya fue parcialmente consumido por retiros, si anularlo
+dejaría el saldo negativo se responde `409 fund_correction_blocked` sin cambios.
+Un retiro responde `409 withdrawal_immutable`; nunca se elimina silenciosamente.
+Un segundo `DELETE` sobre un movimiento ya anulado responde `404 not_found`.
 
 ## 8. Presupuestos
 
@@ -1027,8 +1100,8 @@ movimiento de otro usuario (`404`).
 ```
 
 `spent_total` suma los gastos de las categorías que tienen presupuesto en el
-periodo. No incluye transferencias a ahorro ni gastos de categorías sin
-presupuesto.
+periodo. No incluye transferencias a ahorro, retiros del fondo ni gastos de
+categorías sin presupuesto.
 
 ### 8.2 POST `/budgets/`
 
@@ -1252,8 +1325,10 @@ aportes.
 | Éxito | `200 OK` con `SavingsFundResource` (§3.7). |
 
 El fondo es único por usuario y no tiene objetivo, fecha límite, progreso,
-importe restante ni saldo máximo. `balance`, `contributions_count` y
-`last_contribution_date` se derivan de sus movimientos `savings_transfer`.
+importe restante ni saldo máximo. `balance`, `total_contributed`,
+`total_withdrawn`, `contributions_count`, `withdrawals_count` y las fechas se
+derivan de sus movimientos activos `savings_transfer` y `savings_withdrawal`. La
+respuesta incluye la representación en cero descrita en §3.7.
 
 ### 9.9 POST `/savings-fund/`
 
@@ -1285,9 +1360,11 @@ importe restante ni saldo máximo. `balance`, `contributions_count` y
 
 **Query params**: `date_from`, `date_to`, `ordering` (por defecto
 `-movement_date,-created_at`), `page` y `page_size`. Devuelve solo movimientos
-`savings_transfer` del fondo del usuario; nunca aportes a metas ni gastos. Si el
-fondo no está inicializado, devuelve una página vacía. La edición y eliminación
-de un aporte existente se hacen por `/movements/{id}/`.
+`savings_transfer` del fondo del usuario; nunca aportes a metas, retiros ni
+gastos. Si el fondo no está inicializado, devuelve una página vacía. Para el
+historial completo con retiros se usa `GET /savings-fund/movements/`. Un aporte
+puede anularse por `/movements/{id}/` o por el endpoint específico
+`DELETE /savings-fund/contributions/{id}/`.
 
 ### 9.11 POST `/savings-fund/contributions/`
 
@@ -1327,17 +1404,112 @@ misma transacción que el movimiento.
    `savings_goal=NULL` y `savings_fund=fondo`.
 3. Serializa el movimiento y el fondo recalculado, y confirma el registro de
    idempotencia en la misma transacción.
-4. Aumenta el saldo del fondo y `savings_total` del periodo; reduce
+4. Aumenta el saldo del fondo, `total_contributed` y
+   `savings_contributions` del periodo; reduce el ahorro neto y
    `available_money`; **no** altera `expense_total`, **no** consume presupuestos
    y **no** modifica ninguna meta. `net_balance` tampoco cambia.
 5. `Movement` sigue siendo la única fuente de verdad; no existe una tabla de
    aportes al fondo.
 
-No existen retiros del fondo en el MVP. Un aporte es siempre positivo.
+Un retiro del fondo tiene su propio endpoint (§9.13) y nunca se modela como un
+aporte negativo. La anulación de un aporte no crea un retiro compensatorio:
+solo marca `voided_at` y revierte sus efectos.
 
 **Errores**: `400 validation_error`, `400 idempotency_key_required`,
 `400 invalid_idempotency_key`, `401 authentication_required`,
 `409 idempotency_conflict`.
+
+### 9.12 GET `/savings-fund/movements/`
+
+| Atributo | Valor |
+| --- | --- |
+| Descripción | Historial combinado de aportes y retiros del fondo principal. |
+| Autenticación | Sí |
+| Éxito | `200 OK` paginado con `MovementResource`. |
+
+**Query params**: `movement_type` (`savings_transfer` o `savings_withdrawal`),
+`date_from`, `date_to`, `ordering` (por defecto `-movement_date,-created_at`),
+`page` y `page_size`. Cada elemento distingue el tipo y muestra `amount`, fecha y
+`description` (motivo en retiros). Solo devuelve movimientos activos del fondo
+del usuario autenticado; nunca incluye aportes a metas, anulados ni filas de otro
+usuario. Si el fondo no está inicializado, devuelve una página vacía.
+
+**Errores**: `400 validation_error` por filtro inválido, `401`.
+
+### 9.13 POST `/savings-fund/withdrawals/`
+
+| Atributo | Valor |
+| --- | --- |
+| Descripción | Registra un retiro del fondo como `Movement` tipo `savings_withdrawal`. |
+| Autenticación | Sí |
+| Header obligatorio | `Idempotency-Key: <UUID>` |
+| Éxito | `201 Created` con `SavingsFundContributionResource`; replay con el mismo `201` y `Idempotent-Replay: true`. |
+
+**Request**
+
+```json
+{
+  "amount": "180000.00",
+  "description": "Reparación de emergencia del hogar",
+  "movement_date": "2026-11-14"
+}
+```
+
+| Campo | Tipo | Obligatorio | Validación |
+| --- | --- | --- | --- |
+| `amount` | string | Sí | > 0, máximo 14 dígitos y 2 decimales; además ≤ saldo actual del fondo. |
+| `description` | string | **Sí** | Motivo del retiro, entre 2 y 255 caracteres; se persiste y se devuelve en el historial. |
+| `movement_date` | date | No | Por defecto la fecha actual en `America/Bogota`. |
+
+No se acepta `savings_fund_id`, `fund_id`, `user` ni `movement_type`: el fondo
+siempre es el del usuario autenticado y el tipo lo fija el servidor. Tampoco se
+acepta `category_id` ni `savings_goal_id`.
+
+**Efectos transaccionales**
+
+1. Inicializa el fondo si aún no existe.
+2. Bloquea la fila del fondo (`SELECT ... FOR UPDATE`), calcula el saldo activo
+   y valida `amount <= balance` antes de insertar. Dos retiros concurrentes se
+   serializan y no producen sobregiro.
+3. Crea el `Movement` con `movement_type="savings_withdrawal"`,
+   `category=NULL`, `savings_goal=NULL` y `savings_fund=fondo`.
+4. Reduce `balance` y aumenta `available_money`. Reduce `savings_total` neto y
+   `savings_accumulated`. **No** altera `income_total`, `expense_total`,
+   `net_balance`, presupuestos, metas ni las secciones Necesidades/Deseos.
+5. Inserta el registro idempotente completo en la misma transacción. La
+   operación registrada es `create_savings_withdrawal`; la misma clave con otro
+   payload devuelve `409 idempotency_conflict`.
+
+El retiro es **append-only**. No se puede editar ni eliminar: `PATCH` y `DELETE`
+sobre su movimiento responden `409 withdrawal_immutable`. No se crea un ingreso,
+gasto ni aporte compensatorio.
+
+**Errores**: `400 validation_error`, `400 insufficient_funds`,
+`400 idempotency_key_required`, `400 invalid_idempotency_key`,
+`401 authentication_required`, `409 idempotency_conflict`.
+
+### 9.14 DELETE `/savings-fund/contributions/{id}/`
+
+| Atributo | Valor |
+| --- | --- |
+| Descripción | Anula un aporte al fondo registrado por error. No es un retiro. |
+| Autenticación | Sí |
+| Éxito | `204 No Content` |
+| Errores | `404 not_found`, `409 fund_correction_blocked` |
+
+Identifica el aporte por su `Movement.id` dentro del fondo del usuario; un ID de
+otro usuario, un retiro, un aporte a meta o un aporte ya anulado responde `404`.
+No se exige cuerpo y no se crea un movimiento compensatorio.
+
+Efectos: fija `voided_at`, reduce `balance`, `total_contributed`,
+`contributions_count` y `savings_contributions`; aumenta `available_money` y el
+ahorro histórico neto se recalcula. **No** altera `expense_total`, `net_balance`,
+presupuestos ni metas. Si el saldo actual es menor que el importe del aporte
+(porque ya hubo retiros), responde `409 fund_correction_blocked` sin modificar
+nada. La fila permanece en `Movement.all_objects` para auditoría.
+
+**Errores**: `401 authentication_required`, `404 not_found`,
+`409 fund_correction_blocked`.
 
 ## 10. Dashboard
 
@@ -1368,6 +1540,8 @@ No existen retiros del fondo en el MVP. Un aporte es siempre positivo.
   "summary": {
     "income_total": "2450000.00",
     "expense_total": "1120000.00",
+    "savings_contributions": "300000.00",
+    "savings_withdrawals": "0.00",
     "savings_total": "300000.00",
     "net_balance": "1330000.00",
     "available_money": "1030000.00",
@@ -1421,12 +1595,15 @@ No existen retiros del fondo en el MVP. Un aporte es siempre positivo.
 }
 ```
 
-`savings_total` = aportes del mes a metas y al fondo principal.
-`savings_accumulated` = suma de todos los aportes históricos, no solo del mes.
-`available_money` = ingresos − gastos − aportes del mes. `net_balance` =
-ingresos − gastos (no resta ahorro). El saldo del fondo se consulta en
-`GET /savings-fund/`; no se reconstruye desde el Dashboard. El periodo
-es el mes calendario completo y usa los mismos límites y fórmulas que Reportes.
+`savings_contributions` = aportes brutos del mes a metas y al fondo principal.
+`savings_withdrawals` = retiros brutos del fondo en el mes.
+`savings_total` = ahorro neto del mes (`savings_contributions - savings_withdrawals`).
+`savings_accumulated` = todos los aportes históricos menos todos los retiros
+históricos, no solo del mes. `available_money` = ingresos − gastos − aportes +
+retiros del mes; `net_balance` = ingresos − gastos (no resta ahorro). El saldo
+del fondo se consulta en `GET /savings-fund/`; no se reconstruye desde el
+Dashboard. El periodo es el mes calendario completo y usa los mismos límites y
+fórmulas que Reportes.
 
 Si no hay ingresos, las tres secciones devuelven `actual_percent = 0`,
 `recommended_amount = "0.00"` y `difference_percent = 0`; los importes reales
@@ -1481,6 +1658,8 @@ límites inclusivos `movement_date >= from AND movement_date <= to`.
   "summary": {
     "income_total": "2450000.00",
     "expense_total": "1120000.00",
+    "savings_contributions": "300000.00",
+    "savings_withdrawals": "0.00",
     "savings_total": "300000.00",
     "net_balance": "1330000.00",
     "available_money": "1030000.00"
@@ -1490,6 +1669,8 @@ límites inclusivos `movement_date >= from AND movement_date <= to`.
       "period": "2026-11",
       "income_total": "2450000.00",
       "expense_total": "1120000.00",
+      "savings_contributions": "300000.00",
+      "savings_withdrawals": "0.00",
       "savings_total": "300000.00",
       "net_balance": "1330000.00",
       "available_money": "1030000.00"
@@ -1556,16 +1737,20 @@ límites inclusivos `movement_date >= from AND movement_date <= to`.
 **Reglas de contenido**
 
 - `expenses_by_category` solo incluye movimientos `expense`; las transferencias
-  a ahorro no aparecen porque no tienen categoría y no son gasto.
+  a ahorro y los retiros del fondo no aparecen porque no tienen categoría y no
+  son gasto.
 - `monthly` rellena los meses sin movimientos con ceros para que el gráfico no
   tenga huecos. Para `custom` parcial, el mes inicial/final puede cubrir solo la
-  parte solicitada.
+  parte solicitada. `savings_total` es neto y los brutos
+  `savings_contributions`/`savings_withdrawals` se envían por separado.
 - `balance_evolution` acumula el balance neto del rango; `available_money` y
-  `accumulated_available_money` usan ingresos − gastos − aportes. La acumulación
-  empieza en cero al inicio del rango; no es un saldo bancario ni arrastra meses
-  anteriores.
-- `rule_503020` usa como base el total de ingresos del rango. Los aportes a
-  ahorro forman la sección `savings` y se excluyen de necesidades/deseos.
+  `accumulated_available_money` usan ingresos − gastos − aportes + retiros. La
+  acumulación empieza en cero al inicio del rango; no es un saldo bancario ni
+  arrastra meses anteriores.
+- `rule_503020` usa como base el total de ingresos del rango. La sección Ahorro
+  usa el ahorro neto (aportes a metas y fondo menos retiros del fondo), puede ser
+  negativo si los retiros superan los aportes, y se excluye de
+  necesidades/deseos.
 - Los gastos de categorías sin `rule_503020_group` se informan en
   `unclassified_expense` y no se reparten artificialmente.
 - Si no hay ingresos, todos los porcentajes de la regla son `0`, los
@@ -1575,14 +1760,14 @@ límites inclusivos `movement_date >= from AND movement_date <= to`.
 
 **Errores**: `400 validation_error` por rango inválido o preset desconocido.
 
-## 12. Correspondencia con el frontend actual
+## 12. Correspondencia con el frontend
 
-El frontend actual trabaja con datos mock en español y nombres de campos en
-español. En la fase de integración se necesita una capa de adaptación; no se
-modifica ahora. La API mantiene nombres en inglés; el adaptador traduce en ambos
-sentidos.
+El frontend está integrado con la API real. Los contextos y componentes consumen
+los recursos del contrato y `services/adapters.js` traduce los nombres en inglés
+y los importes string a la interfaz en español. La API mantiene nombres en inglés;
+el adaptador traduce en ambos sentidos sin cambiar el contrato financiero.
 
-| Frontend actual | API |
+| Frontend | API |
 | --- | --- |
 | `name` (registro) | `full_name` |
 | `nombre` / `descripcion` | `description` |
@@ -1590,6 +1775,9 @@ sentidos.
 | `tipo: "ingreso"` | `movement_type: "income"` |
 | `tipo: "gasto"` | `movement_type: "expense"` |
 | aporte a meta | `movement_type: "savings_transfer"` |
+| aporte al fondo | `movement_type: "savings_transfer"` con `savings_fund` |
+| retiro del fondo | `movement_type: "savings_withdrawal"` con `description` = motivo |
+| `tipo` de movimiento de ahorro | `movement_type` distingue aporte y retiro |
 | `categoria` (nombre) | `category.id` + objeto `category` en respuesta |
 | `mes: "YYYY-MM"` | `period: "YYYY-MM"` |
 | `limite` | `limit_amount` |
@@ -1597,28 +1785,26 @@ sentidos.
 | `ahorrado` | `saved_amount` (calculado) |
 | `fechaLimite` | `deadline` |
 | `aportes` | endpoint de contribuciones / movimientos |
-| `fondo`, `saldoFondo` | `savings_fund` / `balance` |
+| `fondo`, `saldoFondo` | `savings_fund` / `balance`; historial en `/savings-fund/movements/` |
 | `estado: "en-progreso"` | `status: "in_progress"` |
 | `estado: "completada"` | `status: "completed"` |
 | `estado: "vencida"` | `status: "expired"` |
 | `normal` / `alerta` / `superado` | `normal` / `warning` / `exceeded` |
 | refresh en memoria/localStorage | cookie `HttpOnly`; access en memoria |
-| `disponible` actual | `available_money` (resta aportes) |
+| `disponible` actual | `available_money` (resta aportes netos; suma retiros) |
 
-El frontend hoy permite escribir una categoría personalizada al crear un
-movimiento. Con el contrato debe crear primero la categoría o reutilizar una
-existente; esa coordinación se resolverá en la capa `services/api.js` y en los
-formularios, sin cambiar el contrato de la base.
+El adaptador también:
 
-El adaptador también debe:
-
-- Enviar `credentials: "include"` para las llamadas a `/auth/refresh/` y
-  `/auth/logout/`.
-- Leer la cookie `csrftoken` y enviar `X-CSRFToken` en refresh/logout.
-- Generar un UUID nuevo por cada acción de creación de ingreso/gasto o aporte y
-  reutilizarlo solo al reintentar esa misma acción.
-- Ajustar los presets de Reportes al último día del mes, no a la fecha actual.
-- No guardar el refresh token en `localStorage` ni en `sessionStorage`.
+- envía `credentials: "include"` para las llamadas a `/auth/refresh/` y
+  `/auth/logout/`;
+- lee la cookie `csrftoken` y envía `X-CSRFToken` en refresh/logout;
+- genera un UUID nuevo por cada acción de creación de ingreso/gasto, aporte o
+  retiro y lo reutiliza solo al reintentar esa misma acción; el motivo del retiro
+  se envía en `description` y es obligatorio;
+- ajusta los presets de Reportes al último día del mes, no a la fecha actual;
+- no guarda el refresh token en `localStorage` ni en `sessionStorage`;
+- distingue en el historial del fondo aportes y retiros, y solo ofrece anulación
+  de aportes; los retiros no muestran acción de eliminación.
 
 ## 13. Decisiones pendientes (no bloqueantes)
 

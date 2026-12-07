@@ -1,5 +1,12 @@
 import { formatearMoneda, formatearFecha, formatearNombreMes } from '../utils/format'
 
+const ETIQUETA_MOVIMIENTO = {
+  ingreso: 'Ingreso',
+  gasto: 'Gasto',
+  aporte: 'Aporte',
+  retiro: 'Retiro',
+}
+
 /**
  * ConfirmModal
  *
@@ -13,6 +20,8 @@ import { formatearMoneda, formatearFecha, formatearNombreMes } from '../utils/fo
  * @param {object} [props.movement] - Movimiento a eliminar para mostrar contexto.
  * @param {object} [props.budget] - Presupuesto a eliminar para mostrar contexto.
  * @param {object} [props.goal] - Meta de ahorro a eliminar para mostrar contexto.
+ * @param {object} [props.fundContribution] - Aporte al fondo que se anulará.
+ * @param {string} [props.confirmLabel] - Texto del botón de confirmación.
  * @param {() => void} props.onConfirm
  * @param {() => void} props.onCancel
  */
@@ -23,6 +32,8 @@ function ConfirmModal({
   movement = null,
   budget = null,
   goal = null,
+  fundContribution = null,
+  confirmLabel = 'Eliminar',
   onConfirm,
   onCancel,
 }) {
@@ -90,7 +101,7 @@ function ConfirmModal({
           {movement && (
             <div className="confirm-modal__preview">
               <span className={`confirm-modal__preview-badge confirm-modal__preview-badge--${movement.tipo}`}>
-                {movement.tipo === 'ingreso' ? 'Ingreso' : 'Gasto'}
+                {ETIQUETA_MOVIMIENTO[movement.tipo] || 'Gasto'}
               </span>
               <div className="confirm-modal__preview-info">
                 <strong className="confirm-modal__preview-desc">
@@ -103,6 +114,27 @@ function ConfirmModal({
               <span className={`confirm-modal__preview-monto confirm-modal__preview-monto--${movement.tipo}`}>
                 {movement.tipo === 'ingreso' ? '+' : '-'}
                 {formatearMoneda(movement.valor || movement.monto)}
+              </span>
+            </div>
+          )}
+
+          {/* Previsualización de un aporte al fondo que se anulará */}
+          {fundContribution && (
+            <div className="confirm-modal__preview">
+              <span className="confirm-modal__preview-badge confirm-modal__preview-badge--aporte">
+                Aporte al fondo
+              </span>
+              <div className="confirm-modal__preview-info">
+                <strong className="confirm-modal__preview-desc">
+                  {fundContribution.descripcion || 'Aporte al fondo principal'}
+                </strong>
+                <span className="confirm-modal__preview-meta">
+                  {formatearFecha(fundContribution.fecha)} · Se anulará del
+                  historial
+                </span>
+              </div>
+              <span className="confirm-modal__preview-monto confirm-modal__preview-monto--gasto">
+                -{formatearMoneda(fundContribution.valor)}
               </span>
             </div>
           )}
@@ -161,7 +193,7 @@ function ConfirmModal({
             className="modal__btn modal__btn--danger"
             onClick={onConfirm}
           >
-            Eliminar
+            {confirmLabel}
           </button>
         </div>
       </div>

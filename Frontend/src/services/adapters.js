@@ -24,12 +24,14 @@ export const categoriaDesdeApi = (c) => ({
 
 export const movimientoDesdeApi = (m) => {
   const valor = num(m.amount)
-  // Las transferencias a ahorro no tienen categoría: se etiquetan con su
-  // meta o con el fondo principal, según corresponda.
+  const esAporte = m.movement_type === 'savings_transfer'
+  const esRetiro = m.movement_type === 'savings_withdrawal'
+  // Los movimientos de ahorro no tienen categoría: se etiquetan con su meta
+  // o con el fondo principal, según corresponda.
   const etiquetaAhorro = m.savings_goal
     ? `Ahorro · ${m.savings_goal.name}`
     : m.savings_fund
-      ? `Ahorro · ${m.savings_fund.name}`
+      ? `${esRetiro ? 'Retiro' : 'Ahorro'} · ${m.savings_fund.name}`
       : ''
   return {
     id: m.id,
@@ -37,10 +39,18 @@ export const movimientoDesdeApi = (m) => {
     descripcion: m.description,
     valor,
     monto: valor,
-    tipo: m.movement_type === 'income' ? 'ingreso' : 'gasto',
+    tipo:
+      m.movement_type === 'income'
+        ? 'ingreso'
+        : esRetiro
+          ? 'retiro'
+          : esAporte
+            ? 'aporte'
+            : 'gasto',
     categoria: m.category?.name || etiquetaAhorro,
     categoriaId: m.category?.id || null,
-    esAporte: m.movement_type === 'savings_transfer',
+    esAporte,
+    esRetiro,
     fecha: fechaLocal(m.movement_date),
   }
 }
@@ -52,20 +62,43 @@ export const aporteDesdeApi = (m) => ({
   descripcion: m.description,
 })
 
+/** Movimiento del fondo: aporte (anulable) o retiro (inmutable). */
+export const movimientoFondoDesdeApi = (m) => {
+  const esRetiro = m.movement_type === 'savings_withdrawal'
+  return {
+    id: m.id,
+    valor: num(m.amount),
+    fecha: fechaLocal(m.movement_date),
+    descripcion: m.description,
+    tipo: esRetiro ? 'retiro' : 'aporte',
+    esAporte: !esRetiro,
+    esRetiro,
+    puedeEliminar: !esRetiro,
+  }
+}
+
 /**
- * Fondo principal de ahorro. No tiene meta, plazo ni porcentaje de progreso:
- * su único valor acumulado es la suma de sus aportes.
+ * Fondo principal de ahorro. No tiene meta ni plazo: su saldo es la suma de
+ * aportes menos retiros, calculada siempre en el backend.
  */
-export const fondoDesdeApi = (f, aportes = []) => ({
+export const fondoDesdeApi = (f) => ({
   id: f?.id || null,
   inicializado: Boolean(f?.initialized),
   nombre: f?.name || 'Fondo principal de ahorro',
   saldo: num(f?.balance),
+  totalAportado: num(f?.total_contributed),
+  totalRetirado: num(f?.total_withdrawn),
   cantidadAportes: f?.contributions_count || 0,
+  cantidadRetiros: f?.withdrawals_count || 0,
   ultimoAporte: f?.last_contribution_date
     ? fechaLocal(f.last_contribution_date)
     : null,
-  aportes,
+  ultimoRetiro: f?.last_withdrawal_date
+    ? fechaLocal(f.last_withdrawal_date)
+    : null,
+  ultimoMovimiento: f?.last_movement_date
+    ? fechaLocal(f.last_movement_date)
+    : null,
 })
 
 const ESTADO_META = {
@@ -110,7 +143,7 @@ export const presupuestoDesdeApi = (b) => ({
 const ETIQUETA_REGLA = {
   needs: { id: 'necesidades', descripcion: 'Vivienda, alimentación, servicios, transporte, salud y educación' },
   wants: { id: 'deseos', descripcion: 'Entretenimiento, ocio y compras no esenciales' },
-  savings: { id: 'ahorro', descripcion: 'Aportes a metas de ahorro e inversiones' },
+  savings: { id: 'ahorro', descripcion: 'Ahorro neto: aportes a metas y fondo menos retiros' },
 }
 
 /** Regla 50/30/20 para la tarjeta del Dashboard. */

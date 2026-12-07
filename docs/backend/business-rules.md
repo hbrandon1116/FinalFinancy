@@ -1,19 +1,24 @@
 # Reglas de negocio financieras — FinalFinancy
 
 > Estado: **reglas oficiales vigentes e implementadas**. Los modelos, servicios,
-> selectores y endpoints aplican estas fórmulas; la suite del backend (179
-> pruebas) se ejecutó contra PostgreSQL 15 efímero y cubre las reglas financieras
-> y el fondo principal. Las migraciones están generadas y validadas en pruebas;
-> su aplicación en Supabase es un paso operativo pendiente.
+> selectores y endpoints aplican estas fórmulas; la suite del backend (205
+> pruebas) se ejecutó contra PostgreSQL 15 efímero y cubre las reglas financieras,
+> el fondo principal, la anulación de aportes y los retiros. Las migraciones
+> están generadas y validadas en pruebas; su aplicación en Supabase es un paso
+> operativo pendiente.
 > Entidades y campos canónicos: [diseño de base de datos](./database-design.md).
 
 ## 1. Principios
 
-1. **Un solo origen de verdad:** todos los importes nacen de `Movement`.
+1. **Un solo origen de verdad:** todos los importes nacen de `Movement`. Una
+   anulación lógica (`voided_at`) conserva la fila para auditoría, pero la excluye
+   de los cálculos.
 2. **Los ahorros son transferencias internas, no gastos.** Un
    `Movement` de tipo `savings_transfer` mueve dinero disponible hacia una meta o
    el fondo principal; no incrementa el total de gastos, no consume presupuestos
    y no entra en las secciones Necesidades/Deseos de la regla 50/30/20.
+   Un `savings_withdrawal` es el movimiento inverso del fondo: devuelve dinero al
+   disponible, tampoco es gasto ni ingreso y no toca metas.
 3. **Cada cálculo se filtra por usuario y por rango de fechas.** Nunca se suman
    datos de otros usuarios.
 4. **Los importes se calculan con `Decimal`, no con `float`.**
@@ -25,12 +30,15 @@
 6. **Un periodo mensual se expresa como intervalo semiabierto**
    `[primer día del mes, primer día del mes siguiente)`, para no duplicar el
    último día ni depender de la hora.
-7. **Las transferencias a ahorro tienen canales de creación dedicados:**
-   `POST /api/v1/savings-goals/{id}/contributions/` para una meta y
-   `POST /api/v1/savings-fund/contributions/` para el fondo principal.
-   `POST /api/v1/movements/` solo acepta `income` y `expense`; un
-   `savings_transfer` enviado allí se rechaza con `400`. La edición y eliminación
-   de aportes existentes se hacen por `/api/v1/movements/{id}/`.
+7. **Los movimientos de ahorro tienen canales dedicados:**
+   `POST /api/v1/savings-goals/{id}/contributions/` para una meta,
+   `POST /api/v1/savings-fund/contributions/` para aportar al fondo y
+   `POST /api/v1/savings-fund/withdrawals/` para retirar del fondo.
+   `POST /api/v1/movements/` solo acepta `income` y `expense`; un movimiento de
+   ahorro enviado allí se rechaza con `400`. La edición se hace por
+   `/api/v1/movements/{id}/`, salvo que sea un retiro (inmutable). La anulación
+   de aportes usa el endpoint genérico o el endpoint específico del fondo y es
+   lógica, no física.
 
 ## 2. Clasificación contable de los movimientos
 
@@ -38,33 +46,42 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `income` | Suma | No | Suma | No | No | No |
 | `expense` | No | Suma | Resta | **Sí** | No | Necesidades o deseos según categoría |
-| `savings_transfer` | No | **No** | **Resta** | **No** | Suma progreso de la meta o saldo del fondo | **Ahorro** |
+| `savings_transfer` | No | **No** | **Resta** | **No** | Suma progreso de la meta o saldo del fondo | **Ahorro** (aporte) |
+| `savings_withdrawal` | No | **No** | **Suma** | **No** | No; solo reduce el saldo del fondo | **Ahorro** (retiro que resta del neto) |
 
-La restricción de base de datos impide que un `savings_transfer` tenga
-`category_id` y exige exactamente un destino: una meta o el fondo principal.
-Aunque se consultara por categoría, todo cálculo de gasto filtra explícitamente
+La restricción de base de datos impide que un movimiento de ahorro tenga
+`category_id`: el `savings_transfer` exige exactamente un destino (una meta o el
+fondo) y el `savings_withdrawal` exige únicamente el fondo. Aunque se consultara
+por categoría, todo cálculo de gasto filtra explícitamente
 `movement_type = 'expense'`.
 
 ### 2.1 Diferencia entre balance y dinero disponible
 
 - **Balance neto:** resultado del periodo. No descuenta ahorro porque la
-  transferencia no destruye riqueza, solo cambia su ubicación.
+  transferencia no destruye riqueza, solo cambia su ubicación. Un retiro del
+  fondo tampoco es un ingreso: mueve riqueza de vuelta al disponible.
 - **Dinero disponible:** efectivo del periodo que no está comprometido en
-  gastos ni en aportes a metas o al fondo principal.
+  gastos ni en aportes netos a metas o al fondo principal.
 
 ```
-net_balance      = income_total - expense_total
-available_money  = income_total - expense_total - savings_contributions
+savings_contributions = SUM(amount) de savings_transfer del periodo
+savings_withdrawals   = SUM(amount) de savings_withdrawal del periodo
+savings_total         = savings_contributions - savings_withdrawals
+net_balance           = income_total - expense_total
+available_money       = income_total - expense_total - savings_total
 ```
 
-No se modelan cuentas bancarias, saldos iniciales ni transferencia automática de
-dinero entre meses. Por tanto, `available_money` es un **flujo del periodo**, no
-el saldo real de una cuenta ni el arrastre del mes anterior. Cada periodo se
-calcula desde cero con sus propios movimientos. Si en el futuro se añaden cuentas
-o saldo inicial, la fórmula deberá incorporarlos; hoy no forman parte del MVP.
+Un retiro aumenta `available_money` porque reduce el ahorro neto del periodo; no
+se suma a los ingresos ni se resta de los gastos. No se modelan cuentas
+bancarias, saldos iniciales ni transferencia automática de dinero entre meses.
+Por tanto, `available_money` es un **flujo del periodo**, no el saldo real de una
+cuenta ni el arrastre del mes anterior. Cada periodo se calcula desde cero con
+sus propios movimientos. Si en el futuro se añaden cuentas o saldo inicial, la
+fórmula deberá incorporarlos; hoy no forman parte del MVP.
 
 El mismo criterio se aplica al Dashboard y a Reportes. `savings_accumulated` es
-la única métrica histórica acumulada y no se usa como saldo disponible.
+la única métrica histórica acumulada y no se usa como saldo disponible; también
+es neta (todos los aportes menos todos los retiros).
 
 ## 3. Periodos y rangos
 
@@ -133,7 +150,10 @@ dejar de truncar el mes actual en la pantalla de Reportes.
 
 ## 4. Cálculos base del periodo
 
-Para un usuario `u` y un rango `[from, to]`:
+Para un usuario `u` y un rango `[from, to]`, todas las sumas de este documento
+usan **movimientos activos** (`voided_at IS NULL`). Las filas anuladas se
+conservan para auditoría, pero no participan en totales, saldos, presupuestos,
+metas ni reportes.
 
 ### 4.1 Total de ingresos
 
@@ -157,35 +177,47 @@ expense_total = SUM(amount)
                   AND movement_date BETWEEN from AND to
 ```
 
-- **Nunca** se incluye `savings_transfer`.
+- **Nunca** se incluye `savings_transfer` ni `savings_withdrawal`.
 - Aunque una transferencia tuviera categoría por un error de datos, el filtro
   por tipo la excluye. La restricción de base evita ese estado.
 - Los gastos no se netean con devoluciones porque el modelo no contempla
-  devoluciones/notas crédito; se corrige editando o eliminando el gasto.
+  devoluciones/notas crédito; se corrigen editando o anulando el gasto (la fila
+  queda auditable).
 
-### 4.3 Dinero destinado a ahorros en el periodo
+### 4.3 Aportes, retiros y ahorro neto del periodo
 
 ```
 savings_contributions = SUM(amount)
                         WHERE user_id = u
                           AND movement_type = 'savings_transfer'
                           AND movement_date BETWEEN from AND to
+
+savings_withdrawals   = SUM(amount)
+                        WHERE user_id = u
+                          AND movement_type = 'savings_withdrawal'
+                          AND movement_date BETWEEN from AND to
+
+savings_total         = savings_contributions - savings_withdrawals
 ```
 
-Es el total aportado a metas y al fondo principal dentro del periodo. No es lo
-mismo que el saldo acumulado de las metas ni el saldo del fondo.
+`savings_contributions` es el total bruto aportado a metas y al fondo principal
+dentro del periodo. `savings_withdrawals` es el total bruto retirado del fondo.
+`savings_total` es el ahorro **neto** del periodo que usan el Dashboard, Reportes
+y la sección Ahorro de la regla 50/30/20. No es el saldo acumulado de las metas ni
+el saldo del fondo.
 
 ### 4.4 Ahorro acumulado histórico
 
 ```
-savings_accumulated = SUM(amount)
+savings_accumulated = SUM(savings_transfer.amount)
+                    - SUM(savings_withdrawal.amount)
                       WHERE user_id = u
-                        AND movement_type = 'savings_transfer'
 ```
 
 No se filtra por fecha. Incluye aportes a metas archivadas y al fondo principal,
-porque el dinero se transfirió y debe conservarse en la historia. En la UI se
-puede mostrar como «Total acumulado en metas y fondo».
+porque el dinero se transfirió y debe conservarse en la historia. Los retiros
+restan porque el dinero ya volvió al disponible. En la UI se puede mostrar como
+«Total acumulado neto en metas y fondo».
 
 ### 4.5 Balance neto
 
@@ -199,13 +231,14 @@ usuario, solo está earmarked.
 ### 4.6 Dinero disponible
 
 ```
-available_money = income_total - expense_total - savings_contributions
-                = net_balance - savings_contributions
+available_money = income_total - expense_total - savings_total
+                = net_balance - savings_contributions + savings_withdrawals
 ```
 
-Puede ser negativo si los aportes superan el flujo disponible. No se limita a
-cero, porque un valor negativo es información financiera relevante y no un error
-de cálculo.
+Puede ser negativo si los aportes netos superan el flujo disponible. No se
+limita a cero, porque un valor negativo es información financiera relevante y no
+un error de cálculo. Un retiro neto aumenta el disponible en la misma medida en
+que reduce el ahorro del periodo.
 
 ### 4.7 Resumen
 
@@ -213,23 +246,28 @@ de cálculo.
 | --- | --- | --- |
 | `income_total` | Σ type `income` | No |
 | `expense_total` | Σ type `expense` | **No** |
-| `savings_contributions` | Σ type `savings_transfer` | Solo aquí |
+| `savings_contributions` | Σ type `savings_transfer` | Aportes brutos |
+| `savings_withdrawals` | Σ type `savings_withdrawal` | Retiros brutos |
+| `savings_total` | aportes − retiros | Ahorro neto |
 | `net_balance` | ingresos − gastos | No resta ahorro |
-| `available_money` | ingresos − gastos − aportes | Resta ahorro |
-| `savings_accumulated` | Σ histórico de transferencias | Sí |
+| `available_money` | ingresos − gastos − aportes + retiros | Ahorro neto |
+| `savings_accumulated` | Σ histórico de aportes − retiros | Sí, neto |
 
-En la API, el campo `savings_total` representa exactamente
-`savings_contributions` del periodo. `savings_accumulated` solo aparece en el
-Dashboard y no se usa como saldo disponible.
+En la API, `savings_total` representa el ahorro neto del periodo
+(`savings_contributions - savings_withdrawals`); los dos valores brutos se
+exponen por separado en `totals`, Dashboard y Reportes para que la UI pueda
+explicar el detalle. `savings_accumulated` solo aparece en el Dashboard y no se
+usa como saldo disponible.
 
 ## 5. Progreso de metas y saldo del fondo
 
 Para una meta `g` del usuario:
 
 ```
-saved_amount       = SUM(amount) de todos los Movement
+saved_amount       = SUM(amount) de todos los Movement activos
                      WHERE savings_goal_id = g.id
                        AND movement_type = 'savings_transfer'
+                       AND voided_at IS NULL
 
 remaining_amount   = MAX(0, target_amount - saved_amount)
 progress_percent   = target_amount > 0
@@ -259,9 +297,10 @@ guarda en la tabla.
 - Aportar a una meta ya completada está permitido si no está archivada.
 - Aportar a una meta vencida pero no archivada está permitido. El estado seguirá
   siendo `expired` hasta que se alcance el objetivo.
-- **No existen retiros de ahorro en el MVP.** Un aporte es siempre positivo y de
-  tipo `savings_transfer`. Si en el futuro se añaden retiros, no deben modelarse
-  como `expense`; requerirán un tipo y una regla propios.
+- **Las metas no tienen retiros en el MVP.** Un aporte a una meta es siempre
+  positivo y de tipo `savings_transfer`. Los retiros existen solo para el fondo
+  principal y se modelan con `savings_withdrawal`, nunca como `expense` ni como
+  un aporte negativo.
 - El aporte se crea exclusivamente con
   `POST /api/v1/savings-goals/{id}/contributions/`, no con `POST /movements/`.
   El servicio de ahorro valida la meta y delega la persistencia en el servicio
@@ -272,14 +311,14 @@ guarda en la tabla.
   `target_amount` y `deadline` alimentan ese cálculo; `archived_at` solo marca la
   meta como archivada y no añade un cuarto estado.
 
-### 5.3 Efectos de crear, editar o eliminar un aporte
+### 5.3 Efectos de crear, editar o anular un aporte
 
 | Operación | Efecto |
 | --- | --- |
-| Crear `savings_transfer` | Aumenta `saved_amount`, progreso y aportes del periodo. Reduce `available_money`. No altera `expense_total`. |
+| Crear `savings_transfer` | Aumenta `saved_amount`, progreso y `savings_contributions` del periodo. Reduce `savings_total` neto y `available_money`. No altera `expense_total` ni `net_balance`. |
 | Editar `amount` | Recalcula progreso y todos los agregados del periodo. |
 | Editar `movement_date` | Mueve el aporte de periodo en reportes y dashboard. |
-| Eliminar el movimiento | Reduce `saved_amount` y progreso. Aumenta `available_money` del periodo. No altera `expense_total`. |
+| Anular (`DELETE`) el aporte | Marca `voided_at`; reduce `saved_amount` y progreso. Reduce `savings_contributions` y aumenta `available_money` del periodo. No altera `expense_total`, presupuestos ni metas ajenas. La fila queda auditable. |
 | Editar la meta (`target_amount`) | Recalcula progreso/estado sin tocar movimientos. |
 | Archivar la meta | Conserva movimientos y ahorro histórico; la oculta de la lista activa. |
 
@@ -297,41 +336,88 @@ Cada usuario tiene como máximo un fondo principal, independiente de las metas.
 No tiene objetivo, fecha límite, progreso, importe restante ni saldo máximo.
 
 ```
-fund_balance             = SUM(amount) de los Movement
-                           WHERE savings_fund_id = f.id
-                             AND movement_type = 'savings_transfer'
+fund_balance              = SUM(savings_transfer.amount)
+                          - SUM(savings_withdrawal.amount)
+                            WHERE savings_fund_id = f.id
+                              AND voided_at IS NULL
 
-fund_contributions_count = COUNT(Movement) con las mismas condiciones
-
-last_contribution_date   = MAX(movement_date) con las mismas condiciones
+fund_contributions_count  = COUNT(savings_transfer activos del fondo)
+fund_withdrawals_count    = COUNT(savings_withdrawal activos del fondo)
+last_contribution_date    = MAX(movement_date de savings_transfer activos)
+last_withdrawal_date      = MAX(movement_date de savings_withdrawal activos)
+last_movement_date        = MAX(movement_date de ambos tipos activos)
 ```
 
 El saldo y los contadores se calculan siempre al leer; no se almacenan. Si el
-usuario aún no tiene fila, la API devuelve `initialized=false` y
-`balance = "0.00"`.
+usuario aún no tiene fila, la API devuelve `initialized=false`,
+`balance = "0.00"` y totales/contadores en cero.
 
 **Reglas del aporte al fondo**
 
 - Es un `Movement` de tipo `savings_transfer` con `category = NULL`,
   `savings_goal = NULL` y `savings_fund = fondo`. **No es un gasto.**
-- Aumenta `fund_balance` y `savings_contributions` del periodo; reduce
-  `available_money`. No altera `expense_total`, `net_balance`, presupuestos,
-  metas, resumen de metas ni las secciones Necesidades/Deseos. La sección Ahorro
-  de la regla 50/30/20 incluye los aportes a metas y al fondo.
+- Aumenta `fund_balance`, `savings_contributions` y `savings_total` neto del
+  periodo; reduce `available_money`. No altera `expense_total`, `net_balance`,
+  presupuestos, metas, resumen de metas ni las secciones Necesidades/Deseos. La
+  sección Ahorro de la regla 50/30/20 incluye el ahorro neto de metas y fondo.
 - Editar `amount` recalcula el saldo; editar `movement_date` mueve el aporte de
-  periodo; eliminar el movimiento reduce el saldo y aumenta `available_money`.
-- No existen retiros del fondo. Tampoco se transfiere dinero entre una meta y el
-  fondo: cada aporte tiene un destino fijo; para corregirlo se elimina y se crea
-  otro aporte.
+  periodo.
+- La anulación de un aporte se hace con
+  `DELETE /savings-fund/contributions/{id}/` o con `DELETE /movements/{id}/`.
+  No borra la fila: marca `voided_at`, reduce el saldo y el ahorro del periodo,
+  y devuelve el importe al `available_money`. No crea un retiro, ingreso ni
+  gasto compensatorio, no afecta metas, presupuestos ni `net_balance`.
+- Si el saldo actual del fondo es menor que el importe del aporte que se quiere
+  anular (porque ya hubo retiros), la operación se rechaza con
+  `409 fund_correction_blocked`; nunca se deja un saldo negativo.
+- La anulación no duplica efectos: un segundo
+  `DELETE` sobre el mismo aporte responde `404 not_found` porque el aporte ya no
+  está activo, y no vuelve a modificar saldos.
 - El fondo se inicializa con `POST /savings-fund/` o de forma perezosa con el
   primer aporte. `GET /savings-fund/` no crea la fila.
 - La relación `SavingsFund → User` es única. Dos creaciones concurrentes se
   arbitran por `UNIQUE (user_id)`: una crea y la otra relee el fondo confirmado.
 - Los aportes a metas no alimentan el fondo y los aportes al fondo no alimentan
-  ninguna meta. Son destinos mutuamente excluyentes.
+  ninguna meta. Son destinos mutuamente excluyentes; no se transfiere dinero
+  entre una meta y el fondo.
 - El aporte al fondo usa `Idempotency-Key` con la operación
   `create_savings_transfer`; la ruta forma parte del fingerprint, por lo que una
   clave usada en aportes a metas no se reutiliza silenciosamente.
+
+**Reglas del retiro del fondo**
+
+- Es un `Movement` de tipo `savings_withdrawal` con `category = NULL`,
+  `savings_goal = NULL` y `savings_fund = fondo`. Se crea exclusivamente con
+  `POST /api/v1/savings-fund/withdrawals/`.
+- `amount` y `description` (motivo) son obligatorios. El motivo se guarda como
+  descripción y aparece en el historial; no es un campo efímero.
+- El backend valida `amount > 0` y `amount <= fund_balance`, bloquea la fila del
+  fondo con `SELECT ... FOR UPDATE` y crea el movimiento en la misma transacción.
+  Dos retiros concurrentes se serializan y el segundo valida contra el saldo que
+  dejó el primero; no hay sobregiros.
+- Disminuye `fund_balance` y aumenta `available_money` por el mismo importe.
+  Reduce `savings_total` neto y `savings_accumulated`. **No** altera
+  `expense_total`, `net_balance`, presupuestos, metas, resumen de metas ni las
+  secciones Necesidades/Deseos.
+- El retiro es append-only: `PATCH` y `DELETE` sobre él responden
+  `409 withdrawal_immutable`. No se puede convertir en aporte, gasto o ingreso,
+  ni eliminar silenciosamente. Una corrección exige una operación explícita
+  futura; hoy no se implementa un retiro negativo ni una edición.
+- Cada retiro usa `Idempotency-Key` con la operación
+  `create_savings_withdrawal`. El registro idempotente se confirma en la misma
+  transacción que el `Movement`; reproducir la clave devuelve el mismo `201` y no
+  duplica el retiro.
+- El retiro no tiene categoría ni meta y, por tanto, tampoco puede consumir un
+  presupuesto ni aparecer en `expenses_by_category`.
+
+**Historial y auditoría**
+
+- `GET /savings-fund/movements/` devuelve aportes y retiros combinados, con
+  `movement_type` para distinguirlos; admite filtros de fecha, tipo y
+  paginación. `GET /savings-fund/contributions/` mantiene solo aportes.
+- Las filas anuladas no se muestran en los listados ni entran en cálculos, pero
+  permanecen en la tabla y son accesibles con `Movement.all_objects` para
+  auditoría. No se exponen `voided_at` ni las filas anuladas en la API pública.
 
 ## 6. Presupuestos
 
@@ -391,7 +477,7 @@ dos veces.
 
 ### 6.4 Aislamiento del ahorro
 
-Un aporte a una meta o al fondo principal:
+Un aporte a una meta, un aporte al fondo o un retiro del fondo:
 
 - no tiene `category_id` (restricción de base),
 - no es `movement_type='expense'`,
@@ -400,7 +486,8 @@ Un aporte a una meta o al fondo principal:
 Prueba de regresión obligatoria: crear un aporte de 1.000.000 no debe cambiar
 ningún `spent_amount` ni ningún estado de presupuesto. La prueba del fondo añade
 además que un aporte de 999.999 no altera `spent_amount`, `remaining_amount`,
-`usage_percent` ni `status` de ningún presupuesto.
+`usage_percent` ni `status` de ningún presupuesto. Un retiro del fondo tampoco
+altera presupuestos ni `expense_total`.
 
 ## 7. Gastos por categoría
 
@@ -461,11 +548,13 @@ wants_expense = Σ expense.amount
 unclassified_expense = expense_total - needs_expense - wants_expense
 
 savings_amount = Σ savings_transfer.amount del periodo
+               - Σ savings_withdrawal.amount del periodo
 ```
 
 La sección Ahorro **no** es una categoría de gasto. Son transferencias a metas y
-al fondo principal. Por eso no se puede contar dos veces: un aporte no está en
-`needs_expense` ni en `wants_expense`, y tampoco en `expense_total`.
+al fondo principal, netas de retiros del fondo. Por eso no se puede contar dos
+veces: un aporte no está en `needs_expense` ni en `wants_expense`, y tampoco en
+`expense_total`; un retiro tampoco es un gasto ni un ingreso.
 
 ### 8.3 Porcentajes y recomendaciones
 
@@ -486,7 +575,8 @@ difference_percent = actual_percent - percentage
 | Deseos | 30 |
 | Ahorro | 20 |
 
-`actual_percent` puede superar 100 si los gastos o aportes superan los ingresos.
+`actual_percent` puede superar 100 si los gastos o aportes superan los ingresos,
+y puede ser negativo en Ahorro si los retiros superan los aportes del periodo.
 No se recorta y no se normaliza la distribución a 100. Un `difference_percent`
 positivo significa que la sección **supera** el porcentaje recomendado; uno
 negativo significa que está por debajo. Superar una recomendación es informativo:
@@ -549,6 +639,20 @@ Comprobaciones:
 - Si se contabilizara erróneamente como gasto, `expense_total` sería 1.420.000
   y los presupuestos podrían marcarse como excedidos sin motivo.
 
+Si en el mismo periodo se retiraran 100.000 del fondo:
+
+```
+savings_contributions =   300.000,00
+savings_withdrawals   =   100.000,00
+savings_total         =   200.000,00
+available_money       = 1.130.000,00   (1.330.000 - 200.000)
+actual savings        =     8,16 %      (200.000 / 2.450.000)
+```
+
+El retiro no aumenta `income_total`, no reduce `expense_total`, no toca
+`net_balance` y no modifica `needs_expense` ni `wants_expense`. Solo reduce el
+ahorro neto y aumenta el disponible.
+
 ## 9. Dashboard
 
 `GET /dashboard/summary/` usa el mes calendario completo `YYYY-MM`; no existe la
@@ -556,14 +660,16 @@ variante «hasta hoy». Los mismos límites y fórmulas se usan en Reportes.
 
 - `summary.income_total`: §4.1
 - `summary.expense_total`: §4.2
-- `summary.savings_total`: §4.3
+- `summary.savings_contributions`: aportes brutos del periodo §4.3
+- `summary.savings_withdrawals`: retiros brutos del periodo §4.3
+- `summary.savings_total`: ahorro neto del periodo §4.3
 - `summary.net_balance`: §4.5
 - `summary.available_money`: §4.6
 - `summary.savings_accumulated`: §4.4
 - `budget_summary`: §6.3
 - `rule_503020`: §8
 - `recent_movements`: últimos N por `movement_date DESC, created_at DESC`,
-  incluyendo transferencias.
+  incluyendo aportes y retiros del fondo.
 
 El Dashboard no debe calcular totales en el frontend a partir de una página de
 movimientos: usa los agregados del backend para que la paginación no altere los
@@ -583,10 +689,15 @@ Para cada mes del rango:
   "income_total": "2450000.00",
   "expense_total": "1120000.00",
   "savings_total": "300000.00",
+  "savings_contributions": "300000.00",
+  "savings_withdrawals": "0.00",
   "net_balance": "1330000.00",
   "available_money": "1030000.00"
 }
 ```
+
+`monthly` expone tanto el neto como los brutos para que el gráfico y el detalle
+no confundan aportes con retiros. `summary` usa las mismas claves.
 
 Los meses sin movimientos se rellenan con ceros para que el gráfico mantenga el
 eje temporal. No se inventan ingresos ni gastos.
@@ -611,8 +722,9 @@ del mismo rango, salvo que se apliquen filtros adicionales.
 
 ### 10.4 Regla 50/30/20
 
-§8 con el rango seleccionado. La sección Ahorro usa todos los
-`savings_transfer` del rango (metas y fondo), no los depósitos acumulados.
+§8 con el rango seleccionado. La sección Ahorro usa el ahorro neto del rango
+(aportes a metas y al fondo menos retiros del fondo), no los depósitos
+acumulados.
 
 ### 10.5 Reporte y presupuestos
 
@@ -645,18 +757,23 @@ consumo de las categorías que tienen límite definido.
 | Aporte a meta vencida | Permitido si no está archivada; sigue vencida hasta completarse. |
 | Aporte a meta archivada | Rechazado con `409 archived_goal`. |
 | Fondo no inicializado | `GET /savings-fund/` devuelve `initialized=false`, saldo `0.00` y no crea fila; el primer aporte lo inicializa. |
-| Fondo sin aportes | `balance = "0.00"`, `contributions_count = 0`, `last_contribution_date = null`. |
+| Fondo sin movimientos | `balance = "0.00"`, `contributions_count = 0`, `withdrawals_count = 0`, fechas en `null`. |
 | Aporte al fondo | Aumenta el saldo del fondo y reduce `available_money`; no toca gastos, presupuestos, metas ni `net_balance`. |
-| Retiro del fondo | No existe en el MVP; se corrige eliminando o editando el aporte. |
+| Retiro del fondo | Disminuye el saldo y aumenta `available_money`; no es ingreso ni gasto, no toca presupuestos, metas ni `net_balance`. Exige importe ≤ saldo y motivo. |
+| Retiro mayor al saldo | Rechazado con `400 insufficient_funds`; se revalida en el backend con la fila del fondo bloqueada. |
+| Retiros concurrentes | Se serializan por el bloqueo de `SavingsFund`; el segundo valida contra el saldo restante y no permite sobregiro. |
+| Retiro editable/eliminable | No: `409 withdrawal_immutable`. Es append-only y no se anula silenciosamente. |
+| Anular aporte al fondo | Reduce el saldo y el ahorro del periodo; aumenta `available_money`; no crea un retiro ni movimientos compensatorios. Si el saldo es insuficiente, `409 fund_correction_blocked`. |
+| Anular dos veces | El segundo intento responde `404 not_found` porque el aporte ya no está activo; no altera saldos. |
 | Meta con objetivo reducido | Si `saved >= new_target`, pasa a `completed`; el exceso no se devuelve. |
 | Estado de meta | `in_progress`/`completed`/`expired` se calcula desde `target_amount`, `deadline` y los aportes; `archived_at` es un archivo separado. No se almacena ni se acepta en requests. |
-| Transferencia eliminada | Reduce progreso y ahorro; no cambia gasto ni presupuesto. |
+| Transferencia anulada | Reduce progreso y ahorro; no cambia gasto ni presupuesto. La fila permanece auditable con `voided_at`. |
 | Movimiento futuro | Pertenece al mes completo de `movement_date`; se incluye en el mes actual si está dentro de él. |
 | Movimiento duplicado | Permitido; dos operaciones iguales pueden ser legítimas. Los reintentos se protegen con idempotencia. |
 | Categoría borrada | No se permite si tiene movimientos/presupuestos (`PROTECT`). |
 | Cuenta eliminada | Desactivación o anonimización; la fila `User` se conserva para no dejar movimientos huérfanos. |
 | Moneda | COP única; no hay conversión. |
-| Devoluciones/retiros | No modelados en el MVP. Se corrige con edición/borrado; un retiro futuro no debe ser `expense`. |
+| Devoluciones/retiros | Los retiros del fondo son un tipo propio; nunca `expense`. Las metas no tienen retiros. Las devoluciones de gastos no están modeladas. |
 | Reporte `current_month` | Mes calendario completo; termina el último día del mes, no hoy. |
 | Sin ingresos y con gastos | La regla 50/30/20 no usa gastos como base; los porcentajes quedan en 0. |
 | Distribución superior a la recomendada | Se informa con diferencia positiva; no se recorta ni se bloquea. |
@@ -664,77 +781,101 @@ consumo de las categorías que tienen límite definido.
 
 ## 13. Invariantes y pruebas obligatorias
 
-**Estado actual de la suite:** 179 pruebas del backend ejecutadas con PostgreSQL
+**Estado actual de la suite:** 205 pruebas del backend ejecutadas con PostgreSQL
 15 efímero (`manage.py test --settings=config.settings.test`), todas exitosas.
-Incluyen 17 pruebas específicas del fondo principal que cubren inicialización,
-saldo, aislamiento contable, idempotencia, aislamiento por usuario y coherencia
-Dashboard/Reportes. El frontend pasa `npm run lint` y `npm run build`.
+Incluyen 43 pruebas específicas del fondo principal: 17 previas de
+inicialización, saldo, aislamiento contable, idempotencia, aislamiento por
+usuario y coherencia Dashboard/Reportes, más 26 de anulación de aportes,
+retiros, historial combinado, validación, inmutabilidad y concurrencia. El
+frontend pasa `npm run lint` y `npm run build`.
 
 Los siguientes invariantes están implementados y cubiertos por la suite:
 
 1. `expense_total` solo suma `movement_type='expense'`.
-2. Crear un `savings_transfer` no modifica `expense_total`.
-3. Crear un `savings_transfer` no modifica ningún `spent_amount` de presupuesto.
-4. Eliminar un `savings_transfer` restaura el `available_money` del periodo y
-   reduce el progreso de la meta o el saldo del fondo.
-5. `saved_amount` de una meta es igual a la suma de sus transferencias.
+2. Crear un `savings_transfer` o un `savings_withdrawal` no modifica
+   `expense_total`.
+3. Crear un movimiento de ahorro no modifica ningún `spent_amount` de
+   presupuesto.
+4. Anular un `savings_transfer` restaura el `available_money` del periodo y
+   reduce el progreso de la meta o el saldo del fondo; no borra la fila.
+5. `saved_amount` de una meta es igual a la suma de sus transferencias activas.
 6. `progress_percent`, `remaining_amount` y `status` se recalculan al editar
    importe, fecha u objetivo.
-7. `available_money = income_total - expense_total - savings_contributions`.
-8. `net_balance = income_total - expense_total`.
-9. La suma de `expenses_by_category` es igual a `expense_total`.
-10. La suma de `needs + wants + unclassified` es igual a `expense_total`.
-11. La sección Ahorro de la regla es igual a `savings_contributions`, no a una
+7. `savings_total = savings_contributions - savings_withdrawals`.
+8. `available_money = income_total - expense_total - savings_total`.
+9. `net_balance = income_total - expense_total`.
+10. La suma de `expenses_by_category` es igual a `expense_total`.
+11. La suma de `needs + wants + unclassified` es igual a `expense_total`.
+12. La sección Ahorro de la regla es el ahorro neto (aportes − retiros), no una
     categoría de gasto.
-12. Un usuario no puede leer, editar, borrar ni aportar a recursos de otro.
-13. Los importes se serializan con dos decimales y no pierden precisión.
-14. Las restricciones de unicidad de categoría, presupuesto y meta activa
+13. Un usuario no puede leer, editar, anular, retirar ni aportar a recursos de
+    otro; los IDs ajenos responden `404`.
+14. Los importes se serializan con dos decimales y no pierden precisión.
+15. Las restricciones de unicidad de categoría, presupuesto y meta activa
     devuelven `409`, no `500`.
-15. Los estados de presupuesto respetan los umbrales 80 y 100 exactos.
-16. El registro crea las categorías predeterminadas del catálogo y guarda
+16. Los estados de presupuesto respetan los umbrales 80 y 100 exactos.
+17. El registro crea las categorías predeterminadas del catálogo y guarda
     `terms_accepted_at`; un registro sin `accept_terms` falla.
-17. Los presets de Reportes y el Dashboard usan meses calendario completos; el
+18. Los presets de Reportes y el Dashboard usan meses calendario completos; el
     `current_month` no termina en la fecha actual.
-18. `current_month` de Reportes y `period` del Dashboard devuelven los mismos
+19. `current_month` de Reportes y `period` del Dashboard devuelven los mismos
     totales para el mismo usuario y mes.
-19. Sin ingresos, los porcentajes 50/30/20 son cero y los importes reales siguen
+20. Sin ingresos, los porcentajes 50/30/20 son cero y los importes reales siguen
     visibles.
-20. Una distribución que excede el porcentaje recomendado devuelve una
+21. Una distribución que excede el porcentaje recomendado devuelve una
     diferencia positiva, sin recorte ni error.
-21. Reintentar `POST /movements/` o un aporte a una meta o al fondo con la misma
+22. Reintentar `POST /movements/`, un aporte o un retiro con la misma
     `Idempotency-Key` y el mismo payload no crea un segundo movimiento y
     reproduce la respuesta.
-22. La misma clave con otro payload u otra operación/endpoint devuelve
+23. La misma clave con otro payload u otra operación/endpoint devuelve
     `409 idempotency_conflict`.
-23. Dos peticiones concurrentes con la misma clave producen como máximo un
+24. Dos peticiones concurrentes con la misma clave producen como máximo un
     movimiento: una confirma y la otra reproduce la respuesta; si la ganadora
     revierte, la perdedora puede completar la creación. No se espera un 409 de
     «procesamiento en curso».
-24. `POST /movements/` rechaza `savings_transfer` con `400`; los aportes solo se
-    crean por `POST /savings-goals/{id}/contributions/` o
-    `POST /savings-fund/contributions/`.
-25. `POST /movements/` y ambos endpoints de aportes usan el mismo servicio
-    interno de persistencia, sin crear una tabla de aportes ni duplicar la
-    lógica del movimiento.
-26. `status` de la meta no es una columna: se recalcula con los aportes,
+25. `POST /movements/` rechaza `savings_transfer` y `savings_withdrawal` con
+    `400`; cada uno se crea solo por su endpoint dedicado.
+26. `POST /movements/` y los endpoints de aportes/retiros usan el mismo servicio
+    interno de persistencia, sin crear tablas de aportes ni de retiros.
+27. `status` de la meta no es una columna: se recalcula con los aportes,
     `target_amount` y `deadline`; `archived_at` es un archivo separado. `status`
     enviado en POST/PATCH devuelve `400`.
-27. Desactivar o anonimizar una cuenta no deja movimientos sin propietario y
+28. Desactivar o anonimizar una cuenta no deja movimientos sin propietario y
     revoca los refresh tokens.
-28. Cada usuario tiene como máximo un fondo; `POST /savings-fund/` responde
+29. Cada usuario tiene como máximo un fondo; `POST /savings-fund/` responde
     `201` la primera vez y `200` después, y `GET` no crea la fila.
-29. Un aporte al fondo es un `savings_transfer` con `category=NULL`,
+30. Un aporte al fondo es un `savings_transfer` con `category=NULL`,
     `savings_goal=NULL` y `savings_fund=fondo`; no existe una tabla de aportes.
-30. `balance`, `contributions_count` y `last_contribution_date` del fondo se
-    derivan de sus movimientos y se recalculan al editar o eliminar el aporte.
-31. Un aporte al fondo reduce `available_money` y no modifica `expense_total`,
+31. `balance`, `contributions_count`, `withdrawals_count` y fechas del fondo se
+    derivan de sus movimientos activos y se recalculan al anular o retirar.
+32. Un aporte al fondo reduce `available_money` y no modifica `expense_total`,
     `net_balance`, presupuestos ni metas.
-32. Un usuario no puede ver ni aportar al fondo de otro; los endpoints exigen
-    autenticación.
-33. La misma `Idempotency-Key` con el mismo payload no duplica; con otro payload
-    devuelve `409`; una clave usada en una meta no se reutiliza en el fondo.
-34. Dashboard y Reportes incluyen los aportes al fondo en `savings_total` y
-    `available_money` con los mismos importes.
+33. Un retiro del fondo reduce el saldo, aumenta `available_money`, reduce el
+    ahorro neto y no modifica `expense_total`, `net_balance`, presupuestos ni
+    metas.
+34. Un retiro exige `amount > 0`, `amount <= balance` y un motivo no vacío; el
+    motivo se persiste y se devuelve en el historial.
+35. Dos retiros concurrentes no producen sobregiro: la fila del fondo se bloquea
+    durante la validación y la inserción.
+36. Un retiro no se puede editar ni eliminar: `PATCH` y `DELETE` responden
+    `409 withdrawal_immutable`.
+37. Anular un aporte al fondo no crea ingresos, gastos ni retiros
+    compensatorios; descuenta exactamente su importe del saldo y lo devuelve al
+    disponible. Un segundo intento responde `404`.
+38. Si anular un aporte dejaría el fondo negativo, la API responde
+    `409 fund_correction_blocked` y no modifica saldos.
+39. El historial combinado distingue aportes y retiros, incluye tipo, importe,
+    fecha y motivo, conserva paginación/filtros y nunca expone filas anuladas ni
+    recursos de otro usuario.
+40. El tipo `savings_withdrawal` está permitido por la constraint y solo puede
+    apuntar al fondo, sin categoría ni meta; los demás tipos conservan su forma.
+41. Dashboard y Reportes incluyen aportes y retiros del fondo en
+    `savings_total` neto y `available_money` con los mismos importes.
+42. La misma `Idempotency-Key` con el mismo payload de retiro no duplica; con
+    otro payload devuelve `409`; una clave usada en un aporte no se reutiliza en
+    un retiro.
+43. El historial y los endpoints del fondo exigen autenticación y aislamiento
+    por propietario.
 
 ## 14. Ejemplo de consulta SQL de referencia
 

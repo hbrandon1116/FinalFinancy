@@ -48,8 +48,12 @@ export const fondosApi = {
   obtener: () => get('/savings-fund/'),
   inicializar: () => post('/savings-fund/', {}),
   aportes: () => listarTodo('/savings-fund/contributions/'),
+  movimientos: () => listarTodo('/savings-fund/movements/'),
   aportar: (datos) =>
     postIdempotente('/savings-fund/contributions/', datos),
+  retirar: (datos) =>
+    postIdempotente('/savings-fund/withdrawals/', datos),
+  anularAporte: (id) => remove(`/savings-fund/contributions/${id}/`),
 }
 
 export const analiticaApi = {
