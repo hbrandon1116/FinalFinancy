@@ -127,7 +127,12 @@ DATABASES = {
     "default": dj_database_url.config(
         default=DATABASE_URL,
         conn_max_age=env_int("DATABASE_CONN_MAX_AGE", 60),
-        conn_health_checks=True,
+        # El health check ejecuta un SELECT 1 al inicio de CADA petición que
+        # reutiliza la conexión: con Render y Supabase en regiones distintas
+        # suma una ida y vuelta de red por petición. Django ya descarta las
+        # conexiones más viejas que conn_max_age, así que se activa solo si
+        # se pide expresamente.
+        conn_health_checks=env_bool("DATABASE_CONN_HEALTH_CHECKS", False),
     )
 }
 DATABASES["default"]["ATOMIC_REQUESTS"] = False

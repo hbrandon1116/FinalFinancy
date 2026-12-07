@@ -10,10 +10,12 @@ const KIND = { ingreso: 'income', gasto: 'expense' }
 /**
  * MovimientosProvider
  *
- * Carga categorías y movimientos (ingresos y gastos) desde la API y expone las
- * mutaciones. Cada cambio incrementa `version`, que otras vistas (dashboard,
- * presupuestos, reportes) usan para recargar sus datos calculados en el
- * servidor. Las transferencias a ahorro viven en el módulo de Ahorro.
+ * Carga categorías y movimientos (ingresos y gastos) UNA sola vez y expone las
+ * mutaciones, que actualizan el estado local con la respuesta del servidor (no
+ * se vuelve a descargar toda la lista). Cada cambio incrementa `version`, que
+ * solo usan las vistas con datos calculados en el servidor (dashboard,
+ * presupuestos, reportes). Las transferencias a ahorro viven en el módulo de
+ * Ahorro.
  */
 export function MovimientosProvider({ children }) {
   const [movimientos, setMovimientos] = useState([])
@@ -47,8 +49,15 @@ export function MovimientosProvider({ children }) {
     return () => {
       activo = false
     }
-    // `version` fuerza la recarga tras mutaciones externas (p. ej. aportes).
-  }, [version])
+    // Solo carga inicial: las mutaciones actualizan el estado local.
+  }, [])
+
+  /** Añade al estado una categoría creada desde otro módulo (p. ej. presupuestos). */
+  const registrarCategoria = useCallback((creada) => {
+    setCategorias((prev) =>
+      prev.some((c) => c.id === creada.id) ? prev : [...prev, categoriaDesdeApi(creada)],
+    )
+  }, [])
 
   /**
    * Devuelve el id de la categoría con ese nombre y tipo; si no existe la crea
@@ -151,6 +160,7 @@ export function MovimientosProvider({ children }) {
       errorCarga,
       version,
       invalidar,
+      registrarCategoria,
     }),
     [
       movimientos,
@@ -163,6 +173,7 @@ export function MovimientosProvider({ children }) {
       errorCarga,
       version,
       invalidar,
+      registrarCategoria,
     ],
   )
 

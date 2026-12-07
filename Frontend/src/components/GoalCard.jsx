@@ -15,7 +15,7 @@ import { formatearMoneda, formatearFecha } from '../utils/format'
  * @param {(m: object) => void} props.onEliminar
  */
 function GoalCard({ meta, onAportar, onVerDetalles, onEditar, onEliminar }) {
-  const { nombre, objetivo, ahorrado, restante, porcentaje, fechaLimite, estado, aportes = [] } = meta
+  const { nombre, objetivo, ahorrado, restante, porcentaje, fechaLimite, estado, cantidadAportes = 0 } = meta
 
   const anchoBarra = Math.min(100, Math.max(0, porcentaje))
 
@@ -142,7 +142,7 @@ function GoalCard({ meta, onAportar, onVerDetalles, onEditar, onEliminar }) {
           <span>{formatearFecha(fechaLimite)}</span>
         </div>
         <span className="goal-card__aportes-count">
-          {aportes.length} {aportes.length === 1 ? 'aporte' : 'aportes'}
+          {cantidadAportes} {cantidadAportes === 1 ? 'aporte' : 'aportes'}
         </span>
       </div>
 

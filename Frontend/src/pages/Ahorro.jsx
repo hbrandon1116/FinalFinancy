@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import { useOutletContext } from 'react-router-dom'
 
 import DashboardHeader from '../components/DashboardHeader'
@@ -32,6 +32,9 @@ function Ahorro() {
     eliminarMeta,
     registrarAporte,
     registrarAporteFondo,
+    cargarAportesMeta,
+    cargarAportesFondo,
+    versionAportes,
   } = useAhorro()
 
   // Estados de control de modales
@@ -43,6 +46,17 @@ function Ahorro() {
   const [modalAporteFondoAbierto, setModalAporteFondoAbierto] = useState(false)
   const [modalDetallesFondoAbierto, setModalDetallesFondoAbierto] =
     useState(false)
+
+  // El historial de aportes se pide solo al abrir el detalle (y se vuelve a
+  // pedir tras registrar un aporte nuevo).
+  const metaDetallesId = metaParaDetalles?.id
+  useEffect(() => {
+    if (metaDetallesId) cargarAportesMeta(metaDetallesId)
+  }, [metaDetallesId, versionAportes, cargarAportesMeta])
+
+  useEffect(() => {
+    if (modalDetallesFondoAbierto) cargarAportesFondo()
+  }, [modalDetallesFondoAbierto, versionAportes, cargarAportesFondo])
 
   // Filtro por estado
   const [filtroEstado, setFiltroEstado] = useState('todas')

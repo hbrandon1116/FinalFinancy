@@ -19,62 +19,78 @@ import { aFechaInput } from '../utils/format'
  * historial). El fondo principal es independiente: no tiene meta ni plazo.
  */
 export function AhorroProvider({ children }) {
-  const { version, invalidar } = useMovimientos()
-  const [metas, setMetas] = useState([])
+  const { invalidar } = useMovimientos()
+  const [metasCrudas, setMetasApi] = useState([])
   const [resumenApi, setResumenApi] = useState(null)
-  const [fondo, setFondo] = useState(() => fondoDesdeApi(null))
+  const [fondoApi, setFondoApi] = useState(() => fondoDesdeApi(null))
   const [recarga, setRecarga] = useState(0)
+  // Historiales de aportes: se piden solo al abrir un detalle (no en la carga).
+  const [aportesMetas, setAportesMetas] = useState({})
+  const [aportesFondo, setAportesFondo] = useState([])
 
+  // Carga: 1 petición para las metas (ya trae contributions_count) y 1-2 para
+  // el fondo. Los ingresos/gastos normales no alteran el ahorro, por lo que
+  // NO se recarga cuando cambian los movimientos.
   useEffect(() => {
     let activo = true
     ;(async () => {
       const [resultadoMetas, resultadoFondo] = await Promise.allSettled([
+        metasApi.listar(),
         (async () => {
-          const datos = await metasApi.listar()
-          const aportesPorMeta = await Promise.all(
-            datos.results.map((g) =>
-              metasApi.aportes(g.id).then((r) => r.results.map(aporteDesdeApi)),
-            ),
-          )
-          return {
-            metas: datos.results.map((g, i) =>
-              metaDesdeApi(g, aportesPorMeta[i]),
-            ),
-            resumen: datos.summary,
-          }
-        })(),
-        (async () => {
-          let datosFondo = await fondosApi.obtener()
-          if (!datosFondo.initialized) {
-            datosFondo = await fondosApi.inicializar()
-          }
-          const historial = await fondosApi.aportes()
-          return fondoDesdeApi(
-            datosFondo,
-            historial.results.map(aporteDesdeApi),
-          )
+          const datosFondo = await fondosApi.obtener()
+          return datosFondo.initialized ? datosFondo : fondosApi.inicializar()
         })(),
       ])
 
       if (!activo) return
       if (resultadoMetas.status === 'fulfilled') {
-        setMetas(resultadoMetas.value.metas)
-        setResumenApi(resultadoMetas.value.resumen)
+        setMetasApi(resultadoMetas.value.results)
+        setResumenApi(resultadoMetas.value.summary)
       } else {
-        setMetas([])
+        setMetasApi([])
         setResumenApi(null)
       }
 
-      if (resultadoFondo.status === 'fulfilled') {
-        setFondo(resultadoFondo.value)
-      } else {
-        setFondo(fondoDesdeApi(null))
-      }
+      setFondoApi(
+        fondoDesdeApi(
+          resultadoFondo.status === 'fulfilled' ? resultadoFondo.value : null,
+        ),
+      )
     })()
     return () => {
       activo = false
     }
-  }, [version, recarga])
+  }, [recarga])
+
+  /** Carga el historial de aportes de una meta (al abrir su detalle). */
+  const cargarAportesMeta = useCallback(async (id) => {
+    try {
+      const r = await metasApi.aportes(id)
+      setAportesMetas((prev) => ({ ...prev, [id]: r.results.map(aporteDesdeApi) }))
+    } catch {
+      // El detalle sigue mostrándose sin historial si falla la carga.
+    }
+  }, [])
+
+  /** Carga el historial de aportes del fondo (al abrir su historial). */
+  const cargarAportesFondo = useCallback(async () => {
+    try {
+      const r = await fondosApi.aportes()
+      setAportesFondo(r.results.map(aporteDesdeApi))
+    } catch {
+      // Sin historial si falla la carga.
+    }
+  }, [])
+
+  const metas = useMemo(
+    () => metasCrudas.map((g) => metaDesdeApi(g, aportesMetas[g.id] ?? [])),
+    [metasCrudas, aportesMetas],
+  )
+
+  const fondo = useMemo(
+    () => ({ ...fondoApi, aportes: aportesFondo }),
+    [fondoApi, aportesFondo],
+  )
 
   const refrescar = useCallback(() => {
     setRecarga((n) => n + 1)
@@ -191,6 +207,9 @@ export function AhorroProvider({ children }) {
       eliminarMeta,
       registrarAporte,
       registrarAporteFondo,
+      cargarAportesMeta,
+      cargarAportesFondo,
+      versionAportes: recarga,
     }),
     [
       metas,
@@ -201,6 +220,9 @@ export function AhorroProvider({ children }) {
       eliminarMeta,
       registrarAporte,
       registrarAporteFondo,
+      cargarAportesMeta,
+      cargarAportesFondo,
+      recarga,
     ],
   )
 

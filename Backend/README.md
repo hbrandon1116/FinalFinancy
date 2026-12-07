@@ -68,6 +68,8 @@ Variables principales:
 | `DJANGO_ALLOWED_HOSTS` | Hosts permitidos, separados por coma. Obligatoria en producción. |
 | `DATABASE_URL` | URL de PostgreSQL. Obligatoria en producción. |
 | `DATABASE_CONN_MAX_AGE` | Reutilización de conexiones; por defecto 60 s. |
+| `DATABASE_CONN_HEALTH_CHECKS` | `SELECT 1` al reutilizar conexión; por defecto desactivado (ahorra una ida y vuelta por petición). |
+| `WEB_CONCURRENCY` / `WEB_THREADS` | Workers e hilos de gunicorn (`gunicorn.conf.py`); por defecto 1 y 6. |
 | `CORS_ALLOWED_ORIGINS` | Orígenes exactos del frontend. Obligatoria en producción, sin comodines ni barra final. |
 | `CSRF_TRUSTED_ORIGINS` | Orígenes de confianza para CSRF. Obligatoria en producción, sin comodines ni barra final. |
 | `CSRF_COOKIE_SAMESITE` | `Lax` o `None`; debe ser compatible con los dominios y HTTPS. |

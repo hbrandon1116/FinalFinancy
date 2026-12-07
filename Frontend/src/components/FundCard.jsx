@@ -18,7 +18,6 @@ function FundCard({ fondo, onAportar, onVerHistorial }) {
     saldo,
     cantidadAportes = 0,
     ultimoAporte,
-    aportes = [],
   } = fondo
 
   return (
@@ -82,8 +81,8 @@ function FundCard({ fondo, onAportar, onVerHistorial }) {
             onClick={onVerHistorial}
           >
             Ver historial
-            {aportes.length > 0 && (
-              <span className="fund-card__count">({aportes.length})</span>
+            {cantidadAportes > 0 && (
+              <span className="fund-card__count">({cantidadAportes})</span>
             )}
           </button>
           <button

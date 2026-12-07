@@ -14,7 +14,7 @@ import { obtenerClaveMes } from '../utils/format'
  * por lo que se recargan cada vez que cambian los movimientos.
  */
 export function PresupuestosProvider({ children }) {
-  const { categoriasBase, version, invalidar } = useMovimientos()
+  const { categoriasBase, version, registrarCategoria } = useMovimientos()
 
   const [presupuestosDelPeriodo, setPresupuestosDelPeriodo] = useState([])
   const [resumenApi, setResumenApi] = useState(null)
@@ -49,10 +49,10 @@ export function PresupuestosProvider({ children }) {
       )
       if (existente) return existente.id
       const creada = await categoriasApi.crear({ name: limpio, kind: 'expense' })
-      invalidar()
+      registrarCategoria(creada)
       return creada.id
     },
-    [categoriasBase, invalidar],
+    [categoriasBase, registrarCategoria],
   )
 
   const agregarPresupuesto = useCallback(

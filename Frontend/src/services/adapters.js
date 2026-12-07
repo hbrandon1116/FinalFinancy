@@ -84,6 +84,7 @@ export const metaDesdeApi = (g, aportes = []) => ({
   porcentaje: Math.round(g.progress_percent),
   estado: ESTADO_META[g.status] || 'en-progreso',
   fechaLimite: fechaLocal(g.deadline),
+  cantidadAportes: g.contributions_count ?? aportes.length,
   aportes,
 })
 
