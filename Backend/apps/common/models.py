@@ -98,3 +98,102 @@ class IdempotencyRecord(UUIDModel):
 
     def __str__(self) -> str:
         return f"{self.operation}:{self.idempotency_key}"
+
+
+class AdminAuditLog(UUIDModel):
+    """Immutable administrative audit record."""
+
+    class Action(models.TextChoices):
+        USER_CREATED = "user_created", "Usuario creado"
+        USER_UPDATED = "user_updated", "Usuario actualizado"
+        USER_DEACTIVATED = "user_deactivated", "Usuario desactivado"
+        USER_REACTIVATED = "user_reactivated", "Usuario reactivado"
+        ROLE_CHANGED = "role_changed", "Rol cambiado"
+        PASSWORD_RESET_ISSUED = "password_reset_issued", "Reset emitido"
+        PASSWORD_RESET_COMPLETED = "password_reset_completed", "Reset completado"
+        PASSWORD_CHANGED = "password_changed", "Contraseña cambiada"
+        TERMS_ACCEPTED = "terms_accepted", "Términos aceptados"
+        SUBSCRIPTION_SUSPENDED = "subscription_suspended", "Suscripción suspendida"
+        SUBSCRIPTION_REACTIVATED = "subscription_reactivated", "Suscripción reactivada"
+        SUBSCRIPTION_EXTENDED = "subscription_extended", "Suscripción extendida"
+        SUBSCRIPTION_CANCELED = "subscription_canceled", "Suscripción cancelada"
+        PAYMENT_RECORDED = "payment_recorded", "Pago registrado"
+        PAYMENT_APPROVED = "payment_approved", "Pago aprobado"
+        PAYMENT_REJECTED = "payment_rejected", "Pago rechazado"
+        PAYMENT_VOIDED = "payment_voided", "Pago anulado"
+        BOOTSTRAP_PAYMENT_REGISTERED = "bootstrap_payment_registered", "Pago inicial D-01 registrado"
+        PRICE_CHANGED = "price_changed", "Precio cambiado"
+        INSTRUCTIONS_CHANGED = "instructions_changed", "Instrucciones cambiadas"
+        ADMIN_REAUTH_FAILED = "admin_reauth_failed", "Reautenticación admin fallida"
+
+    class TargetType(models.TextChoices):
+        USER = "user", "Usuario"
+        SUBSCRIPTION = "subscription", "Suscripción"
+        PAYMENT = "payment", "Pago"
+        PLAN = "plan", "Plan"
+        CONFIG = "config", "Configuración"
+        ROLE = "role", "Rol"
+
+    actor = models.ForeignKey(
+        "users.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="admin_audit_actions",
+    )
+    action = models.CharField(max_length=40, choices=Action.choices)
+    target_type = models.CharField(max_length=20, choices=TargetType.choices)
+    target_id = models.CharField(max_length=64)
+    reason = models.CharField(max_length=500, default="", blank=True)
+    before = models.JSONField(null=True, blank=True)
+    after = models.JSONField(null=True, blank=True)
+    request_id = models.CharField(max_length=64, default="", blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=512, default="", blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "common_adminauditlog"
+        verbose_name = "registro de auditoría administrativa"
+        verbose_name_plural = "registros de auditoría administrativa"
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(action__in=[
+                    "user_created",
+                    "user_updated",
+                    "user_deactivated",
+                    "user_reactivated",
+                    "role_changed",
+                    "password_reset_issued",
+                    "password_reset_completed",
+                    "password_changed",
+                    "terms_accepted",
+                    "subscription_suspended",
+                    "subscription_reactivated",
+                    "subscription_extended",
+                    "subscription_canceled",
+                    "payment_recorded",
+                    "payment_approved",
+                    "payment_rejected",
+                    "payment_voided",
+                    "bootstrap_payment_registered",
+                    "price_changed",
+                    "instructions_changed",
+                    "admin_reauth_failed",
+                ]),
+                name="common_audit_action_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(target_type__in=["user", "subscription", "payment", "plan", "config", "role"]),
+                name="common_audit_target_type_valid",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["actor", "created_at"], name="common_audit_actor_created_idx"),
+            models.Index(fields=["action", "created_at"], name="common_audit_action_idx"),
+            models.Index(fields=["target_type", "target_id", "created_at"], name="common_audit_target_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.action} {self.target_type}:{self.target_id}"

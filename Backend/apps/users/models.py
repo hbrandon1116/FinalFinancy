@@ -110,3 +110,67 @@ class User(AbstractUser):
 
     def get_short_name(self) -> str:
         return self.full_name.split(maxsplit=1)[0] if self.full_name else ""
+
+
+class PasswordResetToken(models.Model):
+    """One-time password reset / invitation token (stored as hash only)."""
+
+    class Purpose(models.TextChoices):
+        INVITATION = "invitation", "Invitación"
+        PASSWORD_RESET = "password_reset", "Recuperación de contraseña"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        "users.User",
+        on_delete=models.CASCADE,
+        related_name="password_reset_tokens",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    purpose = models.CharField(max_length=20, choices=Purpose.choices)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    invalidated_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        "users.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_password_reset_tokens",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "users_passwordresettoken"
+        verbose_name = "token de restablecimiento"
+        verbose_name_plural = "tokens de restablecimiento"
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(expires_at__gt=models.F("created_at")),
+                name="users_prt_expiry_after_creation",
+            ),
+            models.CheckConstraint(
+                condition=Q(used_at__isnull=True) | Q(invalidated_at__isnull=True),
+                name="users_prt_not_used_and_invalidated",
+            ),
+            models.CheckConstraint(
+                condition=Q(purpose__in=["invitation", "password_reset"]),
+                name="users_prt_purpose_valid",
+            ),
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=Q(used_at__isnull=True) & Q(invalidated_at__isnull=True),
+                name="users_prt_one_active_per_user",
+            ),
+            models.CheckConstraint(
+                condition=Q(token_hash__regex=r"^[0-9a-f]{64}$"),
+                name="users_prt_token_hash_sha256",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "created_at"], name="users_prt_user_created_idx"),
+            models.Index(fields=["expires_at"], name="users_prt_expires_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.purpose} para {self.user_id}"

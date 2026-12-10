@@ -79,6 +79,7 @@ INSTALLED_APPS = [
     "apps.budgets.apps.BudgetsConfig",
     "apps.savings.apps.SavingsConfig",
     "apps.analytics.apps.AnalyticsConfig",
+    "apps.subscriptions.apps.SubscriptionsConfig",
 ]
 
 MIDDLEWARE = [
