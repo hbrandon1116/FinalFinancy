@@ -4465,3 +4465,99 @@ Ninguna de estas lagunas se rellenó con invenciones; las decisiones correspondi
 ---
 
 **Fin del documento.** Este archivo es el único entregable creado/actualizado. No se modificó código existente, no se crearon modelos/migraciones, no se instalaron dependencias, no se alteró configuración de Render/Vercel, no se conectó a Supabase, no se ejecutó SQL ni migraciones, no se tocaron datos de producción y no se hizo commit, push ni despliegue.
+
+## 17. Registro de implementaci?n
+
+### 17.1 Fase 1 (fundamentos/modelos) ? implementada localmente
+
+- App subscriptions creada con modelos: SubscriptionPlan, SubscriptionConfiguration, Subscription, SubscriptionPayment, SubscriptionExtension, SubscriptionEvent.
+- PasswordResetToken agregado en users (sin cambios de esquema en User).
+- AdminAuditLog agregado en common.
+- Migraciones aditivas generadas: subscriptions/0001_phase1_subscription_models.py, users/0002_phase1_subscription_models.py, common/0003_phase1_subscription_models.py.
+- manage.py check OK. makemigrations --check --dry-run OK en fase 1.
+- No se aplicaron migraciones en producci?n/Supabase. No se ejecut? bootstrap D-01.
+
+### 17.2 Fase 2 (servicios de dominio) ? implementada localmente
+
+Servicios implementados (sin endpoints HTTP, sin bloqueo de acceso, sin comandos de bootstrap):
+
+- pps/subscriptions/services/periods.py: c?lculo puro de per?odos calendario (last_day, nchor_date, period_end, calculate_period) con ancla 1-31 y reglas de renovaci?n temprana/tard?a.
+- pps/subscriptions/services/access.py: evaluaci?n de acceso financiero (evaluate_access) con resultado estructurado (llowed, state, 
+eason, cobertura, d?as restantes). No integra DRF/middleware.
+- pps/subscriptions/services/subscriptions.py: creaci?n pendiente idempotente, consulta de estado, suspensi?n, reactivaci?n, cancelaci?n; snapshots/eventos/auditor?a.
+- pps/subscriptions/services/payments.py: registro pendiente (usuario/admin), aprobaci?n, rechazo, anulaci?n del ?ltimo pago aprobado; validaciones de m?todo/monto/moneda/per?odo/referencia/duplicados; recalculo de cobertura en anulaci?n.
+- pps/subscriptions/services/extensions.py: extensiones manuales positivas/negativas con validaciones BR-SUB-041..049, ajuste de cobertura y auditor?a/evento.
+- pps/subscriptions/services/expiration.py: reconciliaci?n expire_due_subscriptions para marcar vencidas de forma idempotente y registrar subscription_expired.
+
+Reglas de concurrencia/idempotencia aplicadas:
+
+- Transacciones at?micas en operaciones compuestas.
+- select_for_update en suscripci?n/pago durante aprobaci?n/rechazo/anulaci?n/extensi?n/suspensi?n/reactivaci?n/cancelaci?n.
+- Aprobaci?n idempotente: pago ya aprobado retorna sin duplicar per?odo/evento.
+- Rechazo/anulaci?n/suspensi?n/reactivaci?n/cancelaci?n idempotentes.
+- Reconciliaci?n de expiraci?n idempotente (no duplica evento para la misma coverage_end).
+- Registro de pago usa restricci?n de pendiente ?nico y verificaci?n de referencia.
+- No se usa IdempotencyRecord HTTP; la capa HTTP lo integrar? en fases posteriores.
+
+Pruebas creadas:
+
+- pps/subscriptions/tests/test_services.py
+- pps/subscriptions/tests/test_services_more.py
+
+Casos cubiertos por pruebas escritas: per?odos (anclas 29/30/31, bisiesto/no bisiesto, renovaci?n temprana/tard?a/mismo d?a, cambio de a?o), suscripciones (creaci?n pendiente, idempotencia, suspensi?n/reactivaci?n/cancelaci?n, transici?n inv?lida), pagos (Nequi/efectivo, aprobaci?n, rechazo, anulaci?n, duplicado pendiente, monto inv?lido, pago de otro usuario, idempotencia aprobaci?n, no anular no-?ltimo, bloqueo por extensi?n posterior, aprobaci?n en suspendida mantiene suspensi?n), acceso (sin suscripci?n, pendiente, activa, vencida, suspendida, cancelada, cuenta inactiva, admin sin suscripci?n, admin con suscripci?n activa), extensiones (positiva, negativa, d?as inv?lidos, suspendida, sin pago aprobado, vencida reactiva, negativo inv?lido), reconciliaci?n (vence, repetida sin duplicado, suspendida no cambia).
+
+Resultado de ejecuci?n:
+
+- manage.py check: OK.
+- manage.py test apps.subscriptions.tests --settings=config.settings.test -v 2: **NO EJECUTADO EN POSTGRESQL**. La creaci?n de la base de prueba qued? bloqueada esperando conexi?n a PostgreSQL local; el servicio PostgreSQL est? detenido y no pudo iniciarse en esta sesi?n (error al abrir servicio). No se us? SQLite como sustituto.
+- makemigrations --check --dry-run: no concluy? por indisponibilidad de conexi?n PostgreSQL en este entorno; no se modificaron modelos ni migraciones en Fase 2.
+
+Riesgos/pendientes de Fase 2:
+
+- Validar pruebas en PostgreSQL real (servicio local detenido).
+- La concurrencia real de aprobaci?n simult?nea no se simul? con hilos/procesos; se protegi? con transacci?n + select_for_update + restricciones.
+- 
+egister_payment mapea cualquier IntegrityError a pendiente duplicado; refinar mapeo por constraint en Fase 3/API.
+- No se implementaron endpoints, permisos DRF (HasActiveSubscription), bloqueo real, comandos de backfill/bootstrap, ni tareas programadas.
+- No se ejecut? bootstrap D-01 ni se modificaron usuarios existentes.
+
+### 17.3 Fase 3 (API/serializers/permisos) ? implementada localmente (gate overrideado)
+
+> **Gate overrideado por instrucci?n expl?cita del usuario**: se implement? Fase 3 sin aprobaci?n PostgreSQL de Fase 2 (riesgo asumido).
+
+Implementado (capa HTTP, sin bloqueo financiero global):
+
+- pps/subscriptions/serializers.py: serializers de estado/pagos usuario y serializers admin (registro/aprobaci?n/rechazo/anulaci?n/suspensi?n/reactivaci?n/extensi?n/auditor?a).
+- pps/subscriptions/permissions.py: IsAdminRole (requiere is_staff; D-03 pendiente).
+- pps/subscriptions/views.py: endpoints usuario (/subscriptions/me/, /me/payments/, /me/events/) y admin (list/detail/payments/suspend/reactivate/extensions/audit + approve/reject/void de pagos).
+- pps/subscriptions/urls.py + inclusi?n en config/urls.py.
+- pps/subscriptions/tests/test_api.py: pruebas API escritas (auth, estado, reporte no activa, duplicado, aislamiento usuario, bloqueo admin, approve/reject/suspend/reactivate/void/extension).
+
+Correcci?n t?cnica detectada al integrar:
+- services/access.py: manejo seguro de ausencia de relaci?n OneToOne user.subscription (RelatedObjectDoesNotExist/Subscription.DoesNotExist) para no fallar en usuarios sin suscripci?n.
+
+Seguridad/alcance:
+- No se activ? HasActiveSubscription en endpoints financieros existentes.
+- No se exponen datos financieros personales de otros usuarios.
+- No se crearon registros en Movement.
+- No se ampli? IdempotencyRecord.operation ni se crearon migraciones.
+- No bootstrap D-01 / no backfill / no comandos de reconciliaci?n.
+
+Pruebas ejecutadas:
+- manage.py check: OK.
+- Pruebas API/PostgreSQL: **no ejecutadas** (PostgreSQL local no disponible; gate overrideado). No se us? SQLite.
+
+### 17.4 Fase 4 (comandos administrativos / reconciliaci?n / bootstrap D-01) ? implementada localmente
+
+> Fases 2/3 sin validaci?n runtime PostgreSQL (limitaci?n de entorno). No se ejecutaron operaciones contra producci?n/Supabase.
+
+Comandos creados (seguros por defecto, --apply requerido para mutar):
+- expire_subscriptions ? dry-run por defecto; --apply ejecuta expire_due_subscriptions (idempotente). No toca suspendidas/canceladas.
+- 
+econcile_subscriptions ? detecta inconsistencias cobertura/estado vs pagos aprobados. Dry-run por defecto. --apply solo normaliza casos deterministas seguros (cobertura/estado; suspendida conserva estado); casos ambiguos se reportan como manuales. No inventa pagos/extensiones ni toca finanzas personales.
+- ackfill_subscriptions ? identifica usuarios sin Subscription (incluye staff/superusers). Dry-run por defecto; --apply crea pendientes idempotentes usando plan activo. No modifica datos de usuario ni finanzas.
+- ootstrap_d01 ? requiere --manifest JSON externo (sin datos sensibles en repo), --apply, --confirm APPLY_D01 y --confirm-real-payment. Valida 2 cuentas exactas, UUID+email, m?todo real nequi/cash, plan activo 10000 COP, actor staff/superuser. At?mico e idempotente por ootstrap_key=d01:<user_uuid>. Crea pago aprobado (sin Movement) + evento + auditor?a ootstrap_payment_registered. No ejecutado.
+
+Limitaciones:
+- Reconciliaci?n no registra AdminAuditLog en correcciones autom?ticas por falta de acci?n/actor de sistema en el enum (no se ampli? enum/migraci?n); se registra evento de expiraci?n cuando aplica y se reportan correcciones.
+- Pruebas runtime PostgreSQL pendientes.

@@ -46,10 +46,16 @@ class IdempotencyRecord(UUIDModel):
     OPERATION_INCOME_EXPENSE = "create_income_expense"
     OPERATION_SAVINGS_TRANSFER = "create_savings_transfer"
     OPERATION_SAVINGS_WITHDRAWAL = "create_savings_withdrawal"
+    OPERATION_SUBSCRIPTION_EXTENSION = "create_subscription_extension"
+    OPERATION_SUBSCRIPTION_REPORT_PAYMENT = "report_subscription_payment"
+    OPERATION_SUBSCRIPTION_ADMIN_PAYMENT = "register_subscription_admin_payment"
     OPERATION_CHOICES = [
         (OPERATION_INCOME_EXPENSE, "Crear ingreso o gasto"),
         (OPERATION_SAVINGS_TRANSFER, "Crear aporte a ahorro"),
         (OPERATION_SAVINGS_WITHDRAWAL, "Crear retiro del fondo"),
+        (OPERATION_SUBSCRIPTION_EXTENSION, "Crear extensi?n de suscripci?n"),
+        (OPERATION_SUBSCRIPTION_REPORT_PAYMENT, "Reportar pago de suscripci?n"),
+        (OPERATION_SUBSCRIPTION_ADMIN_PAYMENT, "Registrar pago admin de suscripci?n"),
     ]
 
     user = models.ForeignKey(
@@ -63,7 +69,7 @@ class IdempotencyRecord(UUIDModel):
     response_status = models.PositiveSmallIntegerField()
     response_body = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
-    expires_at = models.DateTimeField()
+    expires_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "common_idempotencyrecord"
@@ -73,7 +79,7 @@ class IdempotencyRecord(UUIDModel):
                 name="common_idempotency_user_key_uniq",
             ),
             models.CheckConstraint(
-                condition=models.Q(expires_at__gt=models.F("created_at")),
+                condition=models.Q(expires_at__isnull=True) | models.Q(expires_at__gt=models.F("created_at")),
                 name="common_idempotency_expiry_after_creation",
             ),
             models.CheckConstraint(
@@ -82,6 +88,9 @@ class IdempotencyRecord(UUIDModel):
                         "create_income_expense",
                         "create_savings_transfer",
                         "create_savings_withdrawal",
+                        "create_subscription_extension",
+                        "report_subscription_payment",
+                        "register_subscription_admin_payment",
                     ]
                 ),
                 name="common_idempotency_operation_valid",
@@ -117,6 +126,7 @@ class AdminAuditLog(UUIDModel):
         SUBSCRIPTION_REACTIVATED = "subscription_reactivated", "Suscripción reactivada"
         SUBSCRIPTION_EXTENDED = "subscription_extended", "Suscripción extendida"
         SUBSCRIPTION_CANCELED = "subscription_canceled", "Suscripción cancelada"
+        SUBSCRIPTION_RECONCILED = "subscription_reconciled", "Suscripción reconciliada"
         PAYMENT_RECORDED = "payment_recorded", "Pago registrado"
         PAYMENT_APPROVED = "payment_approved", "Pago aprobado"
         PAYMENT_REJECTED = "payment_rejected", "Pago rechazado"
@@ -173,6 +183,7 @@ class AdminAuditLog(UUIDModel):
                     "subscription_reactivated",
                     "subscription_extended",
                     "subscription_canceled",
+                    "subscription_reconciled",
                     "payment_recorded",
                     "payment_approved",
                     "payment_rejected",

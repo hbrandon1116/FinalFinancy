@@ -30,4 +30,14 @@ export function PublicOnlyRoute() {
   return <Outlet />
 }
 
+/** Solo permite el paso a administradores (UI). El backend sigue siendo la autoridad. */
+export function AdminRoute() {
+  const { usuario, cargando, puedeGestionarSuscripciones, cargandoPermisoAdmin } = useAuth()
+  const location = useLocation()
+  if (cargando || cargandoPermisoAdmin) return <Cargando />
+  if (!usuario) return <Navigate to="/login" replace state={{ desde: location }} />
+  if (!puedeGestionarSuscripciones) return <Navigate to="/dashboard" replace />
+  return <Outlet />
+}
+
 export default ProtectedRoute

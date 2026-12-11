@@ -60,3 +60,21 @@ export const analiticaApi = {
   dashboard: (params) => get('/dashboard/summary/', { params }),
   reportes: (params) => get('/reports/overview/', { params }),
 }
+
+export const suscripcionesApi = {
+  miEstado: () => get('/subscriptions/me/'),
+  misPagos: () => get('/subscriptions/me/payments/'),
+  reportarPago: (datos) => postIdempotente('/subscriptions/me/payments/', datos),
+  misEventos: () => get('/subscriptions/me/events/'),
+  adminAccess: () => get('/subscriptions/admin/access/'),
+  adminDetalle: (id) => get(`/admin/subscriptions/${id}/`),
+  adminPagos: (id) => get(`/admin/subscriptions/${id}/payments/`),
+  adminRegistrarPago: (id, datos) => postIdempotente(`/admin/subscriptions/${id}/payments/`, datos),
+  adminAprobarPago: (id, datos) => post(`/admin/subscription-payments/${id}/approve/`, datos || {}),
+  adminRechazarPago: (id, datos) => post(`/admin/subscription-payments/${id}/reject/`, datos),
+  adminAnularPago: (id, datos) => post(`/admin/subscription-payments/${id}/void/`, datos),
+  adminSuspender: (id, datos) => post(`/admin/subscriptions/${id}/suspend/`, datos),
+  adminReactivar: (id, datos) => post(`/admin/subscriptions/${id}/reactivate/`, datos || {}),
+  adminExtender: (id, datos) => postIdempotente(`/admin/subscriptions/${id}/extensions/`, datos),
+  adminAuditoria: (id) => get(`/admin/subscriptions/${id}/audit/`),
+}

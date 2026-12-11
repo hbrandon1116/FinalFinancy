@@ -1820,3 +1820,135 @@ Ninguna de estas decisiones cambia las rutas ni las fórmulas del MVP. El
 versionado, si se exige, solo añadiría campos al registro y a `User`; la purga
 física sería un proceso administrativo fuera de la API pública. La documentación
 de modelo, API y reglas está alineada en las decisiones oficiales.
+
+## M?dulo de suscripciones (Fase 3 - implementado parcialmente, sin bloqueo financiero global)
+
+> Estado: endpoints implementados localmente (Fase 3). **No activa bloqueo global financiero** (HasActiveSubscription no se aplica a endpoints financieros existentes). Requiere aprobaci?n PostgreSQL de Fase 2 (gate overrideado por instrucci?n expl?cita del usuario).
+
+### Convenciones
+- Auth: Bearer access token (JWT), salvo donde se indique.
+- Permisos usuario: IsActiveAccount (autenticado, cuenta activa, no anonimizada). No requiere suscripci?n activa para consultar estado propio.
+- Permisos admin: IsAuthenticated + IsAdminRole (is_staff=true, D-03 pendiente para endurecer rol m?nimo).
+- Errores: formato est?ndar {"error": {code,message,details,request_id}}.
+- Los pagos de suscripci?n **no** crean movimientos financieros (Movement).
+
+### Endpoints usuario
+
+#### GET /api/v1/subscriptions/me/
+- Auth: s?.
+- Descripci?n: estado de suscripci?n propia y evaluaci?n de acceso.
+- Respuesta 200:
+`json
+{
+  "has_subscription": true,
+  "status": "pending|active|expired|suspended|canceled|null",
+  "access_allowed": false,
+  "access_state": "pending|active|expired|suspended|canceled|subscription_missing|account_inactive|password_change_required|terms_required",
+  "access_reason": "string|null",
+  "coverage_start": "YYYY-MM-DD|null",
+  "coverage_end": "YYYY-MM-DD|null",
+  "days_remaining": 0,
+  "message": "string|null",
+  "latest_payment": { "id":"uuid","status":"pending|approved|rejected|voided","method":"nequi|cash","source":"user_report|admin_manual","amount":"10000.00","currency":"COP","reference":"","reported_paid_at":"YYYY-MM-DD|null","period_start":"YYYY-MM-DD|null","period_end":"YYYY-MM-DD|null","created_at":"...","approved_at":"...|null","rejected_at":"...|null" }
+}
+`
+
+#### GET /api/v1/subscriptions/me/payments/
+- Auth: s?.
+- Descripci?n: lista pagos propios (orden desc por created_at). [] si no hay suscripci?n.
+- Respuesta 200: arreglo de pagos propios (campos p?blicos; sin motivos internos admin).
+
+#### POST /api/v1/subscriptions/me/payments/
+- Auth: s?.
+- Descripci?n: reporta pago manual (queda pending, no activa suscripci?n).
+- Body:
+`json
+{ "method": "nequi|cash", "reference": "opcional", "note": "opcional", "reported_paid_at": "YYYY-MM-DD|null" }
+`
+- Validaciones: m?todo v?lido; 
+eported_paid_at no futura; una suscripci?n pendiente por usuario (409 pending_payment_exists); referencia duplicada activa (409 duplicate_payment_reference).
+- Respuesta 201: pago creado (estado pending).
+- Errores: 400 validaci?n, 401/403 auth, 404 subscription_not_found, 409 conflicto.
+
+#### GET /api/v1/subscriptions/me/events/
+- Auth: s?.
+- Descripci?n: eventos visibles propios (m?x 100, desc). Campos: id,event_type,message,created_at. No expone metadata interna.
+
+### Endpoints administrativos
+
+> Requieren is_staff (D-03 pendiente). No exponen datos financieros personales (movimientos/presupuestos/ahorros/metas).
+
+#### GET /api/v1/admin/subscriptions/
+- Lista suscripciones. Filtros query: status, user_id.
+
+#### GET /api/v1/admin/subscriptions/{id}/
+- Detalle administrativo de suscripci?n.
+
+#### GET /api/v1/admin/subscriptions/{id}/payments/
+- Historial de pagos de la suscripci?n.
+
+#### POST /api/v1/admin/subscriptions/{id}/payments/
+- Registra pago manual admin (pending).
+- Body: {method, reference?, note?, review_note?, reported_paid_at?, amount?, amount_override_reason?}.
+- Si mount difiere del plan activo, requiere mount_override_reason.
+
+#### POST /api/v1/admin/subscription-payments/{id}/approve/
+- Aprueba pago pendiente. Body: {review_note?}.
+- Idempotente si ya est? aprobado. 409 si transici?n inv?lida/cancelada/solape.
+
+#### POST /api/v1/admin/subscription-payments/{id}/reject/
+- Rechaza pago pendiente. Body: {reason, review_note?}.
+
+#### POST /api/v1/admin/subscription-payments/{id}/void/
+- Anula ?ltimo pago aprobado. Body: {reason}.
+- 409 si no es el ?ltimo o hay extensi?n posterior.
+
+#### POST /api/v1/admin/subscriptions/{id}/suspend/
+- Suspende suscripci?n. Body: {reason, user_message}.
+
+#### POST /api/v1/admin/subscriptions/{id}/reactivate/
+- Reactiva suscripci?n suspendida expl?citamente. Body: {reason?}.
+
+#### POST /api/v1/admin/subscriptions/{id}/extensions/
+- Crea extensi?n manual. Body: {days, reason}. days en [-365..365], != 0.
+
+#### GET /api/v1/admin/subscriptions/{id}/audit/
+- Auditor?a admin asociada a la suscripci?n (m?x 100).
+
+### Seguridad / notas
+- No se activ? bloqueo global de endpoints financieros existentes.
+- No se us? IdempotencyRecord para nuevas operaciones (no se ampliaron choices; pendiente justificar migraci?n).
+- No hay endpoints de bootstrap D-01/backfill/reconciliaci?n.
+- Decisiones pendientes afectan comportamiento final: D-03, D-05, D-08, D-13, D-15.
+
+
+## Idempotencia de suscripciones (Fase 5.3/5.4)
+
+### Endpoints que requieren `Idempotency-Key`
+- `POST /api/v1/subscriptions/me/payments/` (`report_subscription_payment`)
+- `POST /api/v1/admin/subscriptions/{id}/payments/` (`register_subscription_admin_payment`)
+- `POST /api/v1/admin/subscriptions/{id}/extensions/` (`create_subscription_extension`)
+
+### Contrato
+- Header: `Idempotency-Key: <UUID>` (obligatorio en endpoints protegidos).
+- Formato: UUID v?lido; inv?lido/ausente => error de validaci?n (`invalid_idempotency_key` / `idempotency_key_required`).
+- Alcance: por usuario autenticado + clave. No reusable entre usuarios.
+- Fingerprint: SHA-256 de m?todo + operaci?n + path normalizado + body JSON can?nico.
+- Misma clave + mismo usuario + misma operaci?n + mismo payload => **replay** de la respuesta original (mismo status/body).
+- Replay: header `Idempotent-Replay: true`.
+- Misma clave con payload/operaci?n/fingerprint diferente => **409** `idempotency_conflict`.
+- Concurrencia: `UNIQUE(user,idempotency_key)` + transacci?n; el perdedor re-lee registro del ganador y devuelve replay/conflicto.
+- Errores de validaci?n/500 no se almacenan como ?xito.
+
+### Frontend
+- `api.postIdempotente()` genera UUID por intenci?n y reutiliza la misma clave en reintentos de red/5xx de la misma llamada.
+- No generar nueva clave en reintento de la misma intenci?n; s? generar nueva clave para una intenci?n nueva.
+
+### TTL / retenci?n (pol?tica aprobada Fase 5.5)
+- `create_subscription_extension`: `expires_at = NULL` (sin expiraci?n autom?tica). El registro nunca se elimina por TTL/purge.
+- `report_subscription_payment`: 365 d?as.
+- `register_subscription_admin_payment`: 365 d?as.
+- Operaciones de movimientos financieros (`create_income_expense`, `create_savings_transfer`, `create_savings_withdrawal`): `IDEMPOTENCY_TTL_HOURS` (default 24h).
+- `run_idempotent` elimina registros expirados solo cuando `expires_at` no es NULL y ya venci?.
+- `purge_expired_records()` solo elimina registros con `expires_at IS NOT NULL AND expires_at <= now`.
+- **Consecuencia controlada**: extensiones no pueden duplicarse por reutilizaci?n tard?a de la misma clave; pagos de suscripci?n quedan protegidos 365 d?as; movimientos mantienen ventana corta.

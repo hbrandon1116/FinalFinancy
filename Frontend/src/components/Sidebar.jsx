@@ -67,7 +67,8 @@ const navItems = [
 ]
 
 function Sidebar({ isOpen, onClose }) {
-  const { cerrarSesion } = useAuth()
+  const { cerrarSesion, puedeGestionarSuscripciones } = useAuth()
+  const esAdmin = Boolean(puedeGestionarSuscripciones)
 
   return (
     <>
@@ -110,6 +111,21 @@ function Sidebar({ isOpen, onClose }) {
                 </NavLink>
               </li>
             ))}
+            {esAdmin && (
+              <li>
+                <NavLink
+                  to="/admin/suscripciones"
+                  className={({ isActive }) =>
+                    sidebar__link 
+                  }
+                  onClick={onClose}
+                  aria-label="Admin suscripciones"
+                >
+                  <span className="sidebar__link-icon">{icons.admin}</span>
+                  <span className="sidebar__link-label">Admin suscripciones</span>
+                </NavLink>
+              </li>
+            )}
           </ul>
         </nav>
 

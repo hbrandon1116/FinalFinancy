@@ -52,8 +52,27 @@ def build_fingerprint(request, operation: str) -> str:
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
-def _ttl() -> timedelta:
+def _ttl_for_operation(operation: str) -> timedelta | None:
+    """Return retention TTL for an operation.
+
+    Policy (approved Fase 5.5):
+    - create_subscription_extension: no automatic expiration (None).
+    - report_subscription_payment / register_subscription_admin_payment: 365 days.
+    - financial movement operations: IDEMPOTENCY_TTL_HOURS (default 24 hours).
+    """
+    if operation == IdempotencyRecord.OPERATION_SUBSCRIPTION_EXTENSION:
+        return None
+    if operation in {
+        IdempotencyRecord.OPERATION_SUBSCRIPTION_REPORT_PAYMENT,
+        IdempotencyRecord.OPERATION_SUBSCRIPTION_ADMIN_PAYMENT,
+    }:
+        return timedelta(days=365)
     return timedelta(hours=settings.IDEMPOTENCY_TTL_HOURS)
+
+
+def _expires_at_for_operation(operation: str, now):
+    ttl = _ttl_for_operation(operation)
+    return None if ttl is None else now + ttl
 
 
 def _find_record(user, key):
@@ -61,7 +80,7 @@ def _find_record(user, key):
     record = IdempotencyRecord.objects.filter(
         user=user, idempotency_key=key
     ).first()
-    if record is not None and record.expires_at <= timezone.now():
+    if record is not None and record.expires_at is not None and record.expires_at <= timezone.now():
         record.delete()
         return None
     return record
@@ -109,7 +128,7 @@ def run_idempotent(request, *, user, operation, execute):
                     request_fingerprint=fingerprint,
                     response_status=status_code,
                     response_body=body,
-                    expires_at=now + _ttl(),
+                    expires_at=_expires_at_for_operation(operation, now),
                 )
             return status_code, body, False
         except IntegrityError as exc:
@@ -126,8 +145,12 @@ def run_idempotent(request, *, user, operation, execute):
 
 
 def purge_expired_records() -> int:
-    """Delete expired records (run periodically). Returns rows removed."""
+    """Delete expired records (run periodically). Returns rows removed.
+
+    Records with expires_at=NULL are permanent and are never deleted.
+    """
     deleted, _ = IdempotencyRecord.objects.filter(
-        expires_at__lte=timezone.now()
+        expires_at__isnull=False,
+        expires_at__lte=timezone.now(),
     ).delete()
     return deleted

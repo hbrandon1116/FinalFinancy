@@ -2,7 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 
 import MainLayout from './layouts/MainLayout'
 import { AuthProvider } from './context/AuthContext'
-import { ProtectedRoute, PublicOnlyRoute } from './components/ProtectedRoute'
+import { AdminRoute, ProtectedRoute, PublicOnlyRoute } from './components/ProtectedRoute'
 import Login from './pages/Login'
 import Registro from './pages/Registro'
 import Dashboard from './pages/Dashboard'
@@ -11,6 +11,8 @@ import Reportes from './pages/Reportes'
 import Ahorro from './pages/Ahorro'
 import Presupuestos from './pages/Presupuestos'
 import Ajustes from './pages/Ajustes'
+import Suscripcion from './pages/Suscripcion'
+import AdminSuscripciones from './pages/AdminSuscripciones'
 
 /**
  * App
@@ -44,6 +46,10 @@ function App() {
               <Route path="/ahorro" element={<Ahorro />} />
               <Route path="/presupuestos" element={<Presupuestos />} />
               <Route path="/ajustes" element={<Ajustes />} />
+              <Route path="/suscripcion" element={<Suscripcion />} />
+              <Route element={<AdminRoute />}>
+                <Route path="/admin/suscripciones" element={<AdminSuscripciones />} />
+              </Route>
             </Route>
           </Route>
 
